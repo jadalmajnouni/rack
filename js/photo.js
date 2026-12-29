@@ -97,6 +97,21 @@ export async function readPhoto(file) {
   };
 }
 
+// A stored picture as base64 JPEG on white, at most `max` pixels on a side:
+// the form in which a picture is sent to an outside service.
+export async function toJpeg(dataUrl, max = 1024) {
+  const im = new Image();
+  im.src = dataUrl;
+  try { await im.decode(); } catch { throw new Error('That picture could not be read.'); }
+  const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+  const c = canvasOf(Math.max(1, Math.round(im.naturalWidth * k)), Math.max(1, Math.round(im.naturalHeight * k)));
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff';
+  x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(im, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+}
+
 // When the background could not be removed, read the colour from the middle
 // of the frame, where the garment most likely is.
 function centreMask(w, h) {

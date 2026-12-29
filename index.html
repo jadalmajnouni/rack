@@ -20,6 +20,7 @@
     <a href="#insights">Insights</a>
     <a href="#gaps">Gaps</a>
   </nav>
+  <button class="ghost" id="setOpen">Settings</button>
   <button class="ghost" id="dataOpen">Data</button>
 </header>
 
@@ -58,10 +59,14 @@
         <label>How dressy<select name="formality" id="f-formality"></select></label>
         <label>How warm<select name="warmth" id="f-warmth"></select></label>
       </div>
+      <label>Fabric<input name="fabric" id="f-fabric" maxlength="40" autocomplete="off" placeholder="Optional"></label>
       <div class="row" id="f-picrow">
         <button class="btn small quiet" type="button" id="picReplace">Replace picture</button>
+        <button class="btn small quiet" type="button" id="picClean" hidden></button>
+        <button class="btn small quiet" type="button" id="picTag" hidden></button>
         <button class="link" type="button" id="picRevert" hidden>Back to my original photo</button>
       </div>
+      <p class="small" id="editorMsg" role="status" hidden></p>
       <label class="check"><input type="checkbox" name="away" id="f-away"> Not available right now (in the wash, stored away)</label>
       <div class="row">
         <button class="btn" value="save">Save</button>
@@ -84,6 +89,41 @@
     </div>
     <p class="small" id="dataMsg" role="status"></p>
     <div class="row"><button class="btn" id="dataClose">Done</button></div>
+  </div>
+</dialog>
+
+<dialog id="settings" aria-labelledby="setTitle">
+  <form class="sheet" id="setForm" method="dialog">
+    <h2 id="setTitle">Settings</h2>
+    <p>Rack works without anything on this page. These two extras use an outside service through <b>your own key</b>, and you pay that service for what you use. A key is kept only in this browser on this device. It is never put in a backup file.</p>
+    <label>Claude key, to read photos and suggest outfits
+      <input type="password" id="k-claude" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
+    </label>
+    <label>Claude model<select id="k-model"></select></label>
+    <p class="small" id="k-claudeNote"></p>
+    <label>Google Gemini key, to make clean pictures
+      <input type="password" id="k-gemini" autocomplete="off" spellcheck="false" placeholder="AIza...">
+    </label>
+    <p class="small" id="k-geminiNote"></p>
+    <p class="small">When you use an extra, that photo (or, for outfit ideas, a text list of your pieces) is sent to the service. Anyone who can open this browser profile could read a saved key, so set a spending limit on the key where you created it.</p>
+    <p class="small" id="k-spent" role="status"></p>
+    <div class="row">
+      <button class="btn" value="save">Save</button>
+      <button class="btn quiet" type="button" id="setCancel">Cancel</button>
+      <button class="link danger" type="button" id="setForget">Remove both keys</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="confirm" aria-labelledby="confirmTitle">
+  <div class="sheet">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <p class="small" id="confirmNote"></p>
+    <div class="row">
+      <button class="btn" id="confirmGo"></button>
+      <button class="btn quiet" id="confirmCancel">Cancel</button>
+    </div>
   </div>
 </dialog>
 

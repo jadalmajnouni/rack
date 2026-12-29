@@ -96,6 +96,12 @@ details.tip { margin: 4px 0 0; }
 .tip > div { display: grid; gap: 12px; max-width: 760px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .tip blockquote { margin: 0; padding: 12px 14px; border-left: 4px solid var(--accent); background: var(--bg); font-size: 15px; user-select: all; }
 .tip .row .small { flex: 1 1 260px; }
+.extras { margin: 6px 0 0; }
+.job { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0 0; padding: 10px 16px; max-width: 760px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.job span { flex: 1 1 200px; font-variant-numeric: tabular-nums; }
+.picks { display: grid; gap: 14px; margin-bottom: 14px; }
+.picks h2 { font: 500 22px/1.2 var(--serif); }
+.btn:disabled { opacity: 0.55; cursor: default; }
 
 /* outfits */
 .seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 999px; padding: 3px; }
@@ -185,7 +191,9 @@ input[type="color"] { width: 54px; height: 44px; padding: 3px; border: 1.5px sol
 .stack { display: grid; gap: 8px; }
 .stack .btn { justify-content: center; }
 .sheet { width: min(460px, 100%); margin: auto; }
-dialog#data { width: min(460px, calc(100vw - 24px)); }
+dialog#data, dialog#confirm { width: min(460px, calc(100vw - 24px)); }
+dialog#settings { width: min(520px, calc(100vw - 24px)); }
+#settings .sheet { width: 100%; }
 
 #toast { position: fixed; left: 50%; bottom: 22px; z-index: 30; translate: -50% 0; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 28px); padding: 12px 18px; border-radius: 14px; background: var(--ink); color: var(--bg); font-weight: 500; box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
 #toast button { border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; padding: 4px; }
@@ -195,6 +203,7 @@ dialog#data { width: min(460px, calc(100vw - 24px)); }
   .bar nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; margin: 0; background: var(--bg); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); }
   .bar nav a { flex: 1; justify-content: center; min-height: 56px; padding: 0; border-bottom: 0; border-top: 2.5px solid transparent; margin: -1px 0 0; }
   .bar .ghost { margin-left: auto; }
+  .bar .ghost + .ghost { margin-left: 0; }
   main > section { padding-top: 22px; padding-bottom: 110px; }
   .hero { grid-template-columns: minmax(0, 1fr); gap: 28px; min-height: 0; }
   .hero-art { order: -1; max-width: 420px; }

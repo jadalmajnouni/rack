@@ -3,7 +3,8 @@ import { colorName, hexToLch } from './color.js';
 import { suggest, scoreOutfit, outfitIds, outfitTitle, GOOD } from './outfits.js';
 import { survey, stats, versatility, findGaps, observations, starterKit } from './insights.js';
 import { openStore, newId } from './store.js';
-import { readPhoto } from './photo.js';
+import { readPhoto, toJpeg } from './photo.js';
+import { CLAUDE_MODELS, DEFAULT_MODEL, IMAGE_MODEL, estimateTags, estimateIdeas, estimateClean, showCost, tagPhoto, outfitIdeas, cleanPicture } from './assist.js';
 import { SAMPLE_ITEMS, sampleWears, artFor } from './sample.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,9 @@ const state = {
   tab: 'suggested',
   busy: [], // photos being read
   editing: null,
+  keys: { id: 'keys', claude: '', gemini: '', model: DEFAULT_MODEL, spent: 0 }, // the owner's own service keys, kept in this browser only
+  job: null, // a batch that is running: { label, done, total, stop }
+  ideas: null, // outfits Claude suggested: { occasion, temp, list }
 };
 let store;
 let cache = null; // survey result for the current items
@@ -59,6 +63,12 @@ async function removeItem(id) {
   try { await store.remove('items', id); } catch { /* already gone */ }
 }
 const saveSettings = () => save('settings', state.settings);
+const saveKeys = () => save('settings', state.keys);
+async function addSpent(v) {
+  if (!(v > 0)) return;
+  state.keys.spent = (state.keys.spent || 0) + v;
+  await saveKeys();
+}
 
 async function loadSample() {
   for (const it of SAMPLE_ITEMS) await putItem({ ...it, added: Date.now() });
@@ -139,14 +149,7 @@ function renderCloset() {
       </div>
     </div>
     <div id="drop" class="drop">Drop photos anywhere on this page</div>
-    <details class="tip">
-      <summary>Want clean, store-style pictures?</summary>
-      <div>
-        <p>Rack cuts your photo out but does not redraw it, so creases stay. An image tool that edits pictures (ChatGPT or Gemini, for example) can turn the photo into a flat, pressed product shot. Give it your photo with this prompt, save the result, then open the piece here and press <b>Replace picture</b>. Your original photo is kept, so you can switch back.</p>
-        <blockquote id="cleanPrompt">${esc(CLEAN_PROMPT)}</blockquote>
-        <div class="row"><button class="btn small quiet" data-do="copyPrompt">Copy prompt</button><span class="small">Check the result against the real piece. These tools can shift a colour or invent a detail, and your photo is sent to that service.</span></div>
-      </div>
-    </details>
+    ${extras()}
     ${state.busy.length ? `<div class="group"><h2>Reading photos</h2><div class="rail"></div><div class="hangers">${state.busy.map((b) => `<span class="hang busy"><span class="tile photo"><img src="${esc(b.url)}" alt=""><em>${esc(b.status)}</em></span></span>`).join('')}</div></div>` : ''}
     ${groups.map(([cat, list]) => `
       <div class="group">
@@ -160,6 +163,38 @@ function renderCloset() {
             </button>`).join('')}
         </div>
       </div>`).join('')}`;
+}
+
+// The optional extras on the Closet page: a running batch, the batch buttons
+// once a key is saved, or a short explanation when there is no key.
+function extras() {
+  if (state.job) {
+    return `<div class="job" role="status"><span><b>${esc(state.job.label)}</b> ${Math.min(state.job.done + 1, state.job.total)} of ${state.job.total}</span><button class="btn small quiet" data-do="stopJob">${state.job.stop ? 'Stopping' : 'Stop'}</button></div>`;
+  }
+  const { claude, gemini, model } = state.keys;
+  if (!claude && !gemini) {
+    return `<details class="tip">
+      <summary>Want clean, store-style pictures?</summary>
+      <div>
+        <p>Rack cuts your photo out but does not redraw it, so creases stay. With your own Google Gemini key, Rack can redraw each piece as a flat, pressed product picture in one tap, for about ${showCost(IMAGE_MODEL.perImage)} a picture. With a Claude key it can also read each photo and fill in the details. Your original photos are always kept.</p>
+        <div class="row"><button class="btn small" data-do="settings">Open settings</button></div>
+        <p class="small">Free, by hand: give an image tool that edits pictures your photo with this prompt, save the result, then open the piece here and press <b>Replace picture</b>.</p>
+        <blockquote id="cleanPrompt">${esc(CLEAN_PROMPT)}</blockquote>
+        <div class="row"><button class="btn small quiet" data-do="copyPrompt">Copy prompt</button><span class="small">Check the result against the real piece. These tools can shift a colour or invent a detail.</span></div>
+      </div>
+    </details>`;
+  }
+  const { toTag, toClean } = pending();
+  const rows = [];
+  if (claude && toTag.length) rows.push(`<button class="btn small quiet" data-do="tagAll">Fill in details for ${plural(toTag.length, 'piece')} · about ${showCost(estimateTags(toTag.length, model))}</button>`);
+  if (gemini && toClean.length) rows.push(`<button class="btn small quiet" data-do="cleanAll">Make ${plural(toClean.length, 'clean picture')} · about ${showCost(estimateClean(toClean.length))}</button>`);
+  return rows.length ? `<div class="row extras">${rows.join('')}</div>` : '';
+}
+
+// Pieces with a photo of the owner's that an extra has not handled yet.
+function pending() {
+  const own = state.items.filter((i) => i.img && !i.sample);
+  return { toTag: own.filter((i) => !i.tagged), toClean: own.filter((i) => !i.cleaned) };
 }
 
 // ---------- outfits ----------
@@ -223,6 +258,19 @@ function renderOutfits() {
     const list = suggest(state.items, ctx, { limit: 12, recent });
     cards = list.length ? list.map((o) => outfitCard(o)).join('') : '<p class="muted">Those pieces cannot be worn together. Clear one of them.</p>';
   }
+  let picks = '';
+  if (state.tab !== 'saved' && state.ideas && state.ideas.occasion === occasion && state.ideas.temp === temp) {
+    const list = state.ideas.list.map((i) => ({ i, o: outfitFromIds(i.ids) })).filter((x) => x.o);
+    if (list.length) {
+      picks = `<div class="picks"><div class="row"><h2>Claude's picks</h2><button class="link" data-do="clearIdeas">Hide</button></div>
+        <div class="outfits">${list.map(({ i, o }) => { const s = scoreOutfit(o, ctx); return outfitCard({ ...o, ...s, notes: [i.reason, ...s.notes].filter(Boolean) }); }).join('')}</div>
+        <h2>Rack's ranking</h2></div>`;
+    }
+  }
+  const wearable = state.items.filter((i) => !i.away && i.category !== 'accessory').length;
+  const askBtn = state.keys.claude && state.tab !== 'saved'
+    ? `<button class="btn small quiet" data-do="ideas"${state.asking ? ' disabled' : ''}>${state.asking ? 'Asking Claude' : `Ask Claude for ideas · about ${showCost(estimateIdeas(wearable, state.keys.model))}`}</button>`
+    : '';
   el.innerHTML = `
     <div class="head">
       <div><h1>What to wear</h1><p class="muted">Ranked for the occasion and the temperature. Tap a piece to build around it.</p></div>
@@ -239,8 +287,10 @@ function renderOutfits() {
         <input type="range" id="temp" min="-5" max="38" step="1" value="${temp}" aria-label="Temperature">
       </label>
       <button class="link" data-do="unit">Use ${state.settings.unit === 'F' ? '°C' : '°F'}</button>
+      ${askBtn}
     </div>
     ${state.must.length ? `<p class="around">Building around ${state.must.map(byId).filter(Boolean).map((i) => `<b>${esc(i.name)}</b>`).join(' and ')}. <button class="link" data-do="clearMust">Clear</button></p>` : ''}
+    ${picks}
     <div class="outfits">${cards}</div>`;
 }
 
@@ -372,10 +422,17 @@ function openEditor(item) {
   fillSelect($('f-warmth'), [1, 2, 3].map((n) => [n, WARMTH[n]]), item.warmth);
   $('f-hex').value = item.hex;
   $('f-price').value = item.price ?? '';
+  $('f-fabric').value = item.fabric || '';
   $('f-away').checked = !!item.away;
   $('editorDelete').hidden = !byId(item.id);
   $('picReplace').textContent = item.img ? 'Replace picture' : 'Add a picture';
   $('picRevert').hidden = !item.original;
+  $('picClean').hidden = !(state.keys.gemini && item.img);
+  $('picClean').textContent = `${item.cleaned ? 'Redo clean picture' : 'Clean picture'} · about ${showCost(IMAGE_MODEL.perImage)}`;
+  $('picTag').hidden = !(state.keys.claude && item.img);
+  $('picTag').textContent = `Fill in with Claude · about ${showCost(estimateTags(1, state.keys.model))}`;
+  $('picClean').disabled = $('picTag').disabled = false;
+  $('editorMsg').hidden = true;
   $('f-swatches').innerHTML = (item.colours || []).length > 1
     ? `<span class="muted">Found in the photo:</span>${item.colours.map((c) => `<button type="button" class="dot big" style="background:${esc(c.hex)}" data-hex="${esc(c.hex)}" aria-label="Use ${esc(colorName(c.hex))}"></button>`).join('')}`
     : '';
@@ -409,7 +466,7 @@ async function replacePicture(file) {
 function revertPicture() {
   const it = state.editing;
   if (!it?.original) return;
-  state.editing = { ...it, img: it.original.img, cut: it.original.cut, original: undefined };
+  state.editing = { ...it, img: it.original.img, cut: it.original.cut, original: undefined, cleaned: false };
   $('picRevert').hidden = true;
   previewEditor();
 }
@@ -427,6 +484,7 @@ async function saveEditor() {
     formality: +$('f-formality').value,
     warmth: +$('f-warmth').value,
     price: Number.isFinite(price) && price > 0 ? price : undefined,
+    fabric: $('f-fabric').value.trim(),
     away: $('f-away').checked,
     review: false,
     sample: old.sample && byId(old.id) ? old.sample : false,
@@ -434,6 +492,153 @@ async function saveEditor() {
   };
   await putItem(item);
   render();
+}
+
+// ---------- extras that use the owner's keys ----------
+
+// The redrawn picture goes through the same cut-out as a photo. The first
+// photo stays in `original`, so "Back to my original photo" still works.
+async function cleaned(item) {
+  const source = item.original?.img || item.img;
+  const image = await cleanPicture(state.keys.gemini, await toJpeg(source), item.hex);
+  try {
+    const bytes = Uint8Array.from(atob(image.data), (c) => c.charCodeAt(0));
+    const next = await readPhoto(new Blob([bytes], { type: image.mime }));
+    return { ...item, img: next.img, cut: next.cut, original: item.original || { img: item.img, cut: item.cut }, cleaned: true };
+  } catch {
+    throw Object.assign(new Error('The new picture could not be read.'), { spent: IMAGE_MODEL.perImage });
+  }
+}
+
+const tagStep = async (item) => {
+  const { item: next, spent } = await tagPhoto(state.keys.claude, state.keys.model, item, await toJpeg(item.img));
+  await putItem(next);
+  return spent;
+};
+const cleanStep = async (item) => {
+  await putItem(await cleaned(item));
+  return IMAGE_MODEL.perImage;
+};
+
+function confirmJob({ title, text, note, go }) {
+  $('confirmTitle').textContent = title;
+  $('confirmText').textContent = text;
+  $('confirmNote').textContent = note;
+  $('confirmGo').textContent = go;
+  return new Promise((resolve) => {
+    const d = $('confirm');
+    $('confirmGo').onclick = () => { d.returnValue = 'go'; d.close(); };
+    $('confirmCancel').onclick = () => d.close();
+    d.returnValue = '';
+    d.addEventListener('close', () => resolve(d.returnValue === 'go'), { once: true });
+    d.showModal();
+  });
+}
+
+// Runs one step per piece, one at a time, so it can be stopped and so a bad
+// key fails once instead of once per piece.
+async function runJob(label, list, step, doneWord) {
+  if (state.job) return;
+  state.job = { label, done: 0, total: list.length, stop: false };
+  let ok = 0, spent = 0, error = '';
+  renderCloset();
+  for (const it of list) {
+    if (state.job.stop) break;
+    const current = byId(it.id);
+    if (current) {
+      try { spent += await step(current); ok++; } catch (e) {
+        spent += e.spent || 0;
+        error ||= e.message || 'Something went wrong.';
+        if (e.stop) break;
+      }
+    }
+    state.job.done++;
+    renderCloset();
+  }
+  state.job = null;
+  await addSpent(spent);
+  render();
+  const result = ok ? `${plural(ok, 'piece')} ${doneWord}, about ${showCost(spent)}.` : '';
+  toast([result, error].filter(Boolean).join(' ') || 'Stopped.');
+}
+
+async function tagAll() {
+  const { toTag } = pending();
+  if (!toTag.length || !state.keys.claude) return;
+  const yes = await confirmJob({
+    title: `Fill in details for ${plural(toTag.length, 'piece')}?`,
+    text: `Claude looks at each photo and fills in the name, type, fabric, how dressy and how warm. Estimated cost: about ${showCost(estimateTags(toTag.length, state.keys.model))} in total, charged to your Claude key.`,
+    note: 'Each photo is sent to Anthropic. You can still change every detail afterwards.',
+    go: 'Fill in details',
+  });
+  if (yes) runJob('Reading photo', toTag, tagStep, 'filled in');
+}
+
+async function cleanAll() {
+  const { toClean } = pending();
+  if (!toClean.length || !state.keys.gemini) return;
+  const yes = await confirmJob({
+    title: `Make ${plural(toClean.length, 'clean picture')}?`,
+    text: `Each photo is redrawn as a flat, pressed product picture. Cost: ${showCost(IMAGE_MODEL.perImage)} a picture, about ${showCost(estimateClean(toClean.length))} in total, charged to your Gemini key.`,
+    note: 'Each photo is sent to Google. A redrawn picture can shift a colour or invent a detail, so check it against the real piece. Your original photo is kept and you can switch back from the piece.',
+    go: 'Make clean pictures',
+  });
+  if (yes) runJob('Redrawing picture', toClean, cleanStep, 'redrawn');
+}
+
+async function askIdeas() {
+  if (state.asking || !state.keys.claude) return;
+  const { occasion, temp } = state.settings;
+  const items = state.items.filter((i) => !i.away && i.category !== 'accessory');
+  state.asking = true;
+  renderOutfits();
+  try {
+    const { ideas, spent } = await outfitIdeas(state.keys.claude, state.keys.model, items, { occasion, temp });
+    await addSpent(spent);
+    state.ideas = { occasion, temp, list: ideas };
+    toast(ideas.length ? `Claude picked ${plural(ideas.length, 'outfit')}, about ${showCost(spent)}.` : 'Claude did not find an outfit that fits the pieces.');
+  } catch (e) {
+    await addSpent(e.spent || 0);
+    toast(e.message || 'Something went wrong.');
+  }
+  state.asking = false;
+  renderOutfits();
+}
+
+// One piece, from the editor. The price is on the button, so there is no
+// second question. Nothing is saved until the owner presses Save.
+async function editorExtra(button, work) {
+  const msg = $('editorMsg');
+  const label = button.textContent;
+  $('picClean').disabled = $('picTag').disabled = true;
+  button.textContent = 'Working';
+  msg.hidden = true;
+  try {
+    const spent = await work();
+    await addSpent(spent);
+    msg.textContent = `Done, about ${showCost(spent)}. Check it, then press Save.`;
+  } catch (e) {
+    await addSpent(e.spent || 0);
+    msg.textContent = e.message || 'Something went wrong.';
+  }
+  msg.hidden = false;
+  button.textContent = label;
+  $('picClean').disabled = $('picTag').disabled = false;
+}
+
+function openSettings() {
+  const k = state.keys;
+  $('k-claude').value = k.claude;
+  $('k-gemini').value = k.gemini;
+  fillSelect($('k-model'), Object.entries(CLAUDE_MODELS).map(([id, m]) => [id, m.label]), CLAUDE_MODELS[k.model] ? k.model : DEFAULT_MODEL);
+  settingsNotes();
+  $('k-geminiNote').textContent = `Clean pictures: ${showCost(IMAGE_MODEL.perImage)} each (Google's price for ${IMAGE_MODEL.id}). Google has no free allowance for this, so the key needs billing turned on.`;
+  $('k-spent').textContent = k.spent > 0 ? `Used through Rack so far: about ${showCost(k.spent)}. This is Rack's own count; the service's dashboard has the real figure.` : '';
+  $('settings').showModal();
+}
+function settingsNotes() {
+  const model = $('k-model').value;
+  $('k-claudeNote').textContent = `Reading a photo: about ${showCost(estimateTags(1, model))} each. Outfit ideas: about ${showCost(estimateIdeas(30, model))} a request for 30 pieces. These are estimates; Rack shows what each job really cost when it finishes.`;
 }
 
 // ---------- photos ----------
@@ -536,6 +741,12 @@ document.addEventListener('click', async (e) => {
   else if (d.do === 'copyPrompt') {
     try { await navigator.clipboard.writeText(CLEAN_PROMPT); toast('Prompt copied.'); } catch { toast('Select the prompt text and copy it.'); }
   }
+  else if (d.do === 'settings') openSettings();
+  else if (d.do === 'tagAll') tagAll();
+  else if (d.do === 'cleanAll') cleanAll();
+  else if (d.do === 'stopJob') { if (state.job) { state.job.stop = true; renderCloset(); } }
+  else if (d.do === 'ideas') askIdeas();
+  else if (d.do === 'clearIdeas') { state.ideas = null; renderOutfits(); }
   else if (d.do === 'unit') { state.settings.unit = state.settings.unit === 'F' ? 'C' : 'F'; saveSettings(); renderOutfits(); }
   else if (d.do === 'clearMust') { state.must = []; renderOutfits(); }
   else if (d.edit) { const it = byId(d.edit); if (it) openEditor(it); }
@@ -613,6 +824,42 @@ $('f-hex').addEventListener('input', previewEditor);
 $('picReplace').onclick = () => $('picFile').click();
 $('picFile').addEventListener('change', (e) => { if (e.target.files[0]) replacePicture(e.target.files[0]); e.target.value = ''; });
 $('picRevert').onclick = revertPicture;
+$('picClean').onclick = () => editorExtra($('picClean'), async () => {
+  state.editing = await cleaned(state.editing);
+  $('picRevert').hidden = false;
+  previewEditor();
+  return IMAGE_MODEL.perImage;
+});
+$('picTag').onclick = () => editorExtra($('picTag'), async () => {
+  const hex = $('f-hex').value;
+  const { item, spent } = await tagPhoto(state.keys.claude, state.keys.model, { ...state.editing, hex }, await toJpeg(state.editing.img));
+  state.editing = item;
+  $('f-name').value = item.name;
+  $('f-category').value = item.category;
+  fillSelect($('f-type'), Object.entries(TYPES[item.category]).map(([k, v]) => [k, v.label]), item.type);
+  $('f-formality').value = item.formality;
+  $('f-warmth').value = item.warmth;
+  $('f-fabric').value = item.fabric || '';
+  previewEditor();
+  return spent;
+});
+
+$('setOpen').onclick = openSettings;
+$('k-model').addEventListener('change', settingsNotes);
+$('setCancel').onclick = () => $('settings').close();
+$('setForm').addEventListener('submit', async () => {
+  state.keys = { ...state.keys, claude: $('k-claude').value.trim(), gemini: $('k-gemini').value.trim(), model: $('k-model').value };
+  await saveKeys();
+  render();
+  toast(state.keys.claude || state.keys.gemini ? 'Saved in this browser only.' : 'No keys saved.');
+});
+$('setForget').onclick = async () => {
+  state.keys = { ...state.keys, claude: '', gemini: '' };
+  await saveKeys();
+  $('settings').close();
+  render();
+  toast('Both keys removed from this browser.');
+};
 $('editorForm').addEventListener('submit', (e) => { e.preventDefault(); $('editor').close(); saveEditor(); });
 $('editorCancel').onclick = () => $('editor').close();
 $('editorDelete').onclick = async () => {
@@ -639,6 +886,9 @@ $('sampleBtn').onclick = async () => { await eraseAll(); await loadSample(); $('
 $('eraseBtn').onclick = async () => {
   if ($('eraseBtn').textContent !== 'Press again to erase') { $('eraseBtn').textContent = 'Press again to erase'; return; }
   await eraseAll();
+  state.keys = { id: 'keys', claude: '', gemini: '', model: DEFAULT_MODEL, spent: 0 };
+  try { await store.remove('settings', 'keys'); } catch { /* nothing saved */ }
+  render();
   $('data').close();
   toast('Everything erased.');
 };
@@ -655,7 +905,8 @@ async function start() {
     state.items = items.sort((a, b) => (a.added || 0) - (b.added || 0));
     state.outfits = outfits;
     state.wears = wears;
-    if (settings[0]) Object.assign(state.settings, settings[0]);
+    Object.assign(state.settings, settings.find((s) => s.id === 'main'));
+    Object.assign(state.keys, settings.find((s) => s.id === 'keys'));
   } catch { /* start empty */ }
   route();
   render();

@@ -13,7 +13,19 @@ No account, no server, no install. Photos are stored in your browser and never l
 - **Insights.** Your colour palette, how many good outfits you have for each kind of day, which pieces do the most work, which are hard to pair, and cost per wear.
 - **Gaps.** A ranked list of common pieces you do not own, each with the number of new outfits it would add. If you have nothing at all for some situation (business, say), it finds the shortest shopping list that gets you there.
 
-Rack cuts a photo out but does not redraw it. If you want pressed, store-style pictures, the closet has a prompt to give an image-editing tool of your choice, and **Replace picture** swaps the result in while keeping your original photo. That step is optional and is the only one where a photo leaves your device.
+### Optional extras, with your own keys
+
+Everything above runs in the browser with no account and no network calls. Two extras are switched on only if you paste your own API key into **Settings**:
+
+| Extra | Service | What is sent | Cost |
+| --- | --- | --- | --- |
+| Fill in a piece's name, type, fabric, formality and warmth from its photo | Claude (Anthropic) | that photo | about 2¢ a photo on Opus 5.6, well under 1¢ on Haiku 5.5 |
+| Outfit ideas with a reason for each | Claude (Anthropic) | a text list of your pieces, no photos | about 3¢ a request for 30 pieces on Opus 5.6 |
+| Redraw a photo as a flat, pressed, store-style picture | Gemini 2.5 Flash Image (Google) | that photo | 3.9¢ a picture |
+
+Rack shows the estimated cost before a batch starts and the real cost when it ends. A redrawn picture can shift a colour or invent a detail, so the original photo is always kept and one tap restores it. Keys are stored only in the browser they were typed into and are left out of backup files; there is no server, so the page calls the services directly. That is fine for a key you own and have put a spending limit on, and wrong for a shared key, which is why the app never ships with one.
+
+Without a key the same result is possible by hand: the closet has a prompt to give any image-editing tool, and **Replace picture** swaps the result in.
 
 Try it with the built-in sample wardrobe first: open the page and press **Try the sample wardrobe**.
 
@@ -76,12 +88,14 @@ To rank what is missing, the app takes a list of about thirty common pieces, dro
 - **OKLab, not RGB or HSL.** Distances in RGB do not match what the eye sees, and HSL hue is unstable for dark and pale colours. Clothes are mostly dark and pale colours.
 - **Rules, not a trained ranker.** There is no dataset of "good outfits" I would trust, and rules can explain themselves. The cost is that the rules encode fairly conservative taste.
 - **Everything stays on the device.** A wardrobe is personal. IndexedDB holds the photos, and a backup file moves them between devices.
+- **Outside services are opt-in and never required.** The rule-based version is the product; the extras only save typing or improve a picture. Whatever a service returns is checked against the catalogue before it touches a piece, so a strange answer cannot corrupt the wardrobe.
 
 ## Limitations
 
 - Background removal needs a plain surface in a different colour from the piece. A white shirt on a white sheet is kept as a whole photo. It has been tested on generated test images and synthetic arrays, not yet on a large set of real photos.
 - Tops, bottoms, outerwear and shoes only. Dresses and accessories are stored but not styled.
 - One colour per piece is used for scoring, so patterns are treated as their main colour.
+- The extras have been tested against stand-in services that return fixed answers, which checks the plumbing and not the quality of real results.
 - Formality and warmth start from defaults for the garment type and are only as good as the corrections you make.
 
 ## Next
