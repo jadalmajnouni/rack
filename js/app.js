@@ -1,7 +1,7 @@
 import { CATEGORIES, TYPES, OCCASIONS, FORMALITY, WARMTH, SCENARIOS, typeLabel, firstType } from './catalog.js';
 import { colorName, hexToLch } from './color.js';
 import { suggest, scoreOutfit, outfitIds, outfitTitle, GOOD } from './outfits.js';
-import { survey, stats, versatility, findGaps, observations, starterKit } from './insights.js';
+import { survey, stats, versatility, findGaps, observations, starterKit, matchPictures } from './insights.js';
 import { openStore, newId } from './store.js';
 import { readPhoto, toJpeg } from './photo.js';
 import { CLAUDE_MODELS, DEFAULT_MODEL, IMAGE_MODEL, estimateTags, estimateIdeas, estimateClean, showCost, tagPhoto, outfitIdeas, cleanPicture } from './assist.js';
@@ -13,7 +13,7 @@ const plural = (n, word, many = word + 's') => `${n} ${n === 1 ? word : many}`;
 const today = () => new Date().toLocaleDateString('en-CA');
 const VIEWS = ['closet', 'outfits', 'insights', 'gaps'];
 
-const CLEAN_PROMPT = 'Redraw this exact garment as a clean online-store product photo: only the garment, laid flat and pressed with no creases, seen from the front, centred, evenly lit, on a fully transparent background, saved as a PNG. Do not change its colour, fabric, pattern, logos, buttons, pockets or proportions. No person, hanger, shadow, props or text.';
+const CLEAN_PROMPT = 'For each photo I attach, make one separate picture. Redraw this exact garment as a clean online-store product photo: only the garment, laid flat and pressed with no creases, seen from the front, centred, evenly lit, on a fully transparent background, saved as a PNG. Do not change its colour, fabric, pattern, logos, buttons, pockets or proportions. No person, hanger, shadow, props or text.';
 
 const state = {
   items: [],
@@ -172,23 +172,26 @@ function extras() {
     return `<div class="job" role="status"><span><b>${esc(state.job.label)}</b> ${Math.min(state.job.done + 1, state.job.total)} of ${state.job.total}</span><button class="btn small quiet" data-do="stopJob">${state.job.stop ? 'Stopping' : 'Stop'}</button></div>`;
   }
   const { claude, gemini, model } = state.keys;
-  if (!claude && !gemini) {
-    return `<details class="tip">
-      <summary>Want clean, store-style pictures?</summary>
+  const tip = `<details class="tip">
+      <summary>${gemini ? 'Clean pictures for free, by hand' : 'Want clean, store-style pictures?'}</summary>
       <div>
-        <p>Rack cuts your photo out but does not redraw it, so creases stay. With your own Google Gemini key, Rack can redraw each piece as a flat, pressed product picture in one tap, for about ${showCost(IMAGE_MODEL.perImage)} a picture. With a Claude key it can also read each photo and fill in the details. Your original photos are always kept.</p>
-        <div class="row"><button class="btn small" data-do="settings">Open settings</button></div>
-        <p class="small">Free, by hand: give an image tool that edits pictures your photo with this prompt, save the result, then open the piece here and press <b>Replace picture</b>.</p>
+        <p>Rack cuts your photo out but does not redraw it, so creases stay. An image tool that edits pictures (ChatGPT or Gemini, for example) can redraw each photo as a flat, pressed product picture. Your original photos are always kept, so you can switch back.</p>
+        <ol>
+          <li>Copy this prompt and give it to the image tool together with your photos, a few at a time.</li>
+          <li>Save the pictures it makes.</li>
+          <li>Press <b>Add clean pictures</b> and pick them all. Rack matches each one to its piece and lets you check before anything changes.</li>
+        </ol>
         <blockquote id="cleanPrompt">${esc(CLEAN_PROMPT)}</blockquote>
-        <div class="row"><button class="btn small quiet" data-do="copyPrompt">Copy prompt</button><span class="small">Check the result against the real piece. These tools can shift a colour or invent a detail.</span></div>
+        <div class="row"><button class="btn small quiet" data-do="copyPrompt">Copy prompt</button><button class="btn small" data-do="cleanFiles">Add clean pictures</button></div>
+        <p class="small">Check each result against the real piece. These tools can shift a colour or invent a detail.${gemini ? '' : ` Prefer one tap? With your own Google Gemini key, Rack does this itself for about ${showCost(IMAGE_MODEL.perImage)} a picture. <button class="link" data-do="settings">Open settings</button>`}</p>
       </div>
     </details>`;
-  }
+  if (!state.items.some((i) => i.img && !i.sample)) return claude || gemini ? '' : tip;
   const { toTag, toClean } = pending();
   const rows = [];
   if (claude && toTag.length) rows.push(`<button class="btn small quiet" data-do="tagAll">Fill in details for ${plural(toTag.length, 'piece')} · about ${showCost(estimateTags(toTag.length, model))}</button>`);
   if (gemini && toClean.length) rows.push(`<button class="btn small quiet" data-do="cleanAll">Make ${plural(toClean.length, 'clean picture')} · about ${showCost(estimateClean(toClean.length))}</button>`);
-  return rows.length ? `<div class="row extras">${rows.join('')}</div>` : '';
+  return (rows.length ? `<div class="row extras">${rows.join('')}</div>` : '') + tip;
 }
 
 // Pieces with a photo of the owner's that an extra has not handled yet.
@@ -454,7 +457,7 @@ async function replacePicture(file) {
   if (!it) return;
   try {
     const next = await readPhoto(file);
-    state.editing = { ...it, img: next.img, cut: next.cut, original: it.original || (it.img ? { img: it.img, cut: it.cut } : undefined) };
+    state.editing = { ...it, img: next.img, cut: next.cut, shape: next.shape, original: it.original || (it.img ? { img: it.img, cut: it.cut } : undefined) };
     $('picRevert').hidden = !state.editing.original;
     $('picReplace').textContent = 'Replace picture';
     previewEditor();
@@ -641,6 +644,47 @@ function settingsNotes() {
   $('k-claudeNote').textContent = `Reading a photo: about ${showCost(estimateTags(1, model))} each. Outfit ideas: about ${showCost(estimateIdeas(30, model))} a request for 30 pieces. These are estimates; Rack shows what each job really cost when it finishes.`;
 }
 
+// ---------- adding redrawn pictures back, several at once ----------
+
+let matches = []; // { fields, url } for each new picture, while the dialog is open
+
+async function addCleanPictures(fileList) {
+  const files = [...fileList].filter((f) => /^image\//.test(f.type));
+  const own = state.items.filter((i) => !i.sample);
+  if (!files.length) return toast('Those files are not pictures.');
+  if (!own.length) return toast('Add your photos first, then the clean pictures.');
+  toast(`Reading ${plural(files.length, 'picture')}.`);
+  matches = [];
+  for (const f of files) {
+    try { matches.push({ fields: await readPhoto(f) }); } catch { /* skipped, counted below */ }
+  }
+  if (!matches.length) return toast('None of those pictures could be read.');
+  const guess = matchPictures(matches.map((m) => m.fields), own);
+  const options = (picked) => `<option value="">Do not use</option>` + own.map((i) => `<option value="${esc(i.id)}"${i.id === picked ? ' selected' : ''}>${esc(i.name)} (${esc(typeLabel(i))})</option>`).join('');
+  $('matcherRows').innerHTML = matches.map((m, n) => {
+    const it = byId(guess[n]);
+    return `<div class="match"><span class="tile"><img src="${esc(m.fields.img)}" alt="New picture ${n + 1}"></span><span class="arrow" aria-hidden="true">is</span><span class="tile${it?.cut === false ? ' photo' : ''}" data-now="${n}">${it ? `<img src="${esc(pic(it))}" alt="">` : ''}</span><label>Piece<select data-match="${n}">${options(guess[n])}</select></label></div>`;
+  }).join('');
+  $('toast').hidden = true;
+  $('matcher').showModal();
+}
+
+async function applyMatches() {
+  const picked = [...document.querySelectorAll('[data-match]')].map((s) => s.value);
+  const ids = picked.filter(Boolean);
+  if (new Set(ids).size !== ids.length) return toast('Two pictures point at the same piece. Change one of them.');
+  $('matcher').close();
+  for (let n = 0; n < matches.length; n++) {
+    const it = byId(picked[n]);
+    if (!it) continue;
+    const { img, cut, shape } = matches[n].fields;
+    await putItem({ ...it, img, cut, shape, original: it.original || (it.img ? { img: it.img, cut: it.cut } : undefined), cleaned: true });
+  }
+  matches = [];
+  render();
+  toast(ids.length ? `${plural(ids.length, 'picture')} replaced. Open a piece to switch back to your photo.` : 'Nothing was changed.');
+}
+
 // ---------- photos ----------
 
 async function addPhotos(fileList) {
@@ -742,6 +786,7 @@ document.addEventListener('click', async (e) => {
     try { await navigator.clipboard.writeText(CLEAN_PROMPT); toast('Prompt copied.'); } catch { toast('Select the prompt text and copy it.'); }
   }
   else if (d.do === 'settings') openSettings();
+  else if (d.do === 'cleanFiles') $('cleanFiles').click();
   else if (d.do === 'tagAll') tagAll();
   else if (d.do === 'cleanAll') cleanAll();
   else if (d.do === 'stopJob') { if (state.job) { state.job.stop = true; renderCloset(); } }
@@ -824,6 +869,16 @@ $('f-hex').addEventListener('input', previewEditor);
 $('picReplace').onclick = () => $('picFile').click();
 $('picFile').addEventListener('change', (e) => { if (e.target.files[0]) replacePicture(e.target.files[0]); e.target.value = ''; });
 $('picRevert').onclick = revertPicture;
+$('cleanFiles').addEventListener('change', (e) => { addCleanPictures(e.target.files); e.target.value = ''; });
+$('matcherApply').onclick = applyMatches;
+$('matcherCancel').onclick = () => $('matcher').close();
+$('matcherRows').addEventListener('change', (e) => {
+  const n = e.target.dataset.match;
+  if (n == null) return;
+  const it = byId(e.target.value), box = document.querySelector(`[data-now="${n}"]`);
+  box.innerHTML = it ? `<img src="${esc(pic(it))}" alt="">` : '';
+  box.classList.toggle('photo', it?.cut === false);
+});
 $('picClean').onclick = () => editorExtra($('picClean'), async () => {
   state.editing = await cleaned(state.editing);
   $('picRevert').hidden = false;

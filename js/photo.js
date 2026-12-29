@@ -93,6 +93,7 @@ export async function readPhoto(file) {
     warmth: def.warmth,
     img: img64.startsWith('data:image/') ? img64 : out.toDataURL('image/png'),
     cut,
+    shape: +(box.width / box.height).toFixed(3), // outline width over height, used to match pictures of the same piece
     review: true,
   };
 }

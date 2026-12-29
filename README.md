@@ -25,7 +25,7 @@ Everything above runs in the browser with no account and no network calls. Two e
 
 Rack shows the estimated cost before a batch starts and the real cost when it ends. A redrawn picture can shift a colour or invent a detail, so the original photo is always kept and one tap restores it. Keys are stored only in the browser they were typed into and are left out of backup files; there is no server, so the page calls the services directly. That is fine for a key you own and have put a spending limit on, and wrong for a shared key, which is why the app never ships with one.
 
-Without a key the same result is possible by hand: the closet has a prompt to give any image-editing tool, and **Replace picture** swaps the result in.
+Without a key the same result is free by hand: the closet has a prompt to give any image-editing tool, and **Add clean pictures** takes all the results at once. Each one is matched to its piece by colour and outline, and you confirm the matches before anything is replaced.
 
 Try it with the built-in sample wardrobe first: open the page and press **Try the sample wardrobe**.
 

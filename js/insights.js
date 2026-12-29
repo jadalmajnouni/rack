@@ -171,3 +171,28 @@ export function observations(items, result = survey(items)) {
   }
   return notes;
 }
+
+// Pairs redrawn pictures with the pieces they show, for adding several back
+// at once. A picture of the same garment should have nearly the same colour
+// and a similar outline, so each pair gets a distance from those two and the
+// closest pairs are taken first. Returns one item id (or null) per picture.
+export function matchPictures(pictures, items, { limit = 0.14 } = {}) {
+  const pairs = [];
+  pictures.forEach((p, pi) => {
+    for (const it of items) {
+      let d = labDistance(p.hex, it.hex);
+      if (p.shape > 0 && it.shape > 0) d += 0.12 * Math.abs(Math.log(p.shape / it.shape));
+      if (it.original) d += 0.05; // already has a clean picture, so prefer pieces that do not
+      if (d <= limit) pairs.push({ pi, id: it.id, d });
+    }
+  });
+  pairs.sort((a, b) => a.d - b.d);
+  const out = pictures.map(() => null);
+  const used = new Set();
+  for (const { pi, id } of pairs) {
+    if (out[pi] !== null || used.has(id)) continue;
+    out[pi] = id;
+    used.add(id);
+  }
+  return out;
+}

@@ -38,6 +38,7 @@
 
 <input type="file" id="files" accept="image/*" multiple hidden>
 <input type="file" id="picFile" accept="image/*" hidden>
+<input type="file" id="cleanFiles" accept="image/*" multiple hidden>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
 <dialog id="editor" aria-labelledby="editorTitle">
@@ -113,6 +114,18 @@
       <button class="link danger" type="button" id="setForget">Remove both keys</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="matcher" aria-labelledby="matcherTitle">
+  <div class="sheet">
+    <h2 id="matcherTitle">Which piece is each picture?</h2>
+    <p class="small">Rack matched them by colour and outline. Change any that are wrong. Your original photos are kept.</p>
+    <div id="matcherRows" class="matches"></div>
+    <div class="row">
+      <button class="btn" id="matcherApply">Use these pictures</button>
+      <button class="btn quiet" id="matcherCancel">Cancel</button>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="confirm" aria-labelledby="confirmTitle">

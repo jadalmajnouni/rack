@@ -97,6 +97,14 @@ details.tip { margin: 4px 0 0; }
 .tip blockquote { margin: 0; padding: 12px 14px; border-left: 4px solid var(--accent); background: var(--bg); font-size: 15px; user-select: all; }
 .tip .row .small { flex: 1 1 260px; }
 .extras { margin: 6px 0 0; }
+.tip ol { margin: 0; padding-left: 22px; display: grid; gap: 4px; }
+.matches { display: grid; gap: 12px; }
+.match { display: grid; grid-template-columns: 76px auto 76px minmax(0, 1fr); gap: 10px; align-items: center; }
+.match .tile { width: 76px; padding: 8%; }
+.match .arrow { color: var(--muted); font-size: 14px; }
+dialog#matcher { width: min(560px, calc(100vw - 24px)); }
+#matcher .sheet { width: 100%; }
+@media (max-width: 480px) { .match { grid-template-columns: 64px auto 64px; } .match .tile { width: 64px; } .match label { grid-column: 1 / -1; } }
 .job { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0 0; padding: 10px 16px; max-width: 760px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .job span { flex: 1 1 200px; font-variant-numeric: tabular-nums; }
 .picks { display: grid; gap: 14px; margin-bottom: 14px; }

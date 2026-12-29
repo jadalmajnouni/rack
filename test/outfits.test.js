@@ -129,3 +129,19 @@ test('versatility and wear stats add up', () => {
   assert.equal(st.palette.reduce((n, p) => n + p.count, 0), SAMPLE_ITEMS.length);
   assert.equal(st.worn['sample-white-tee'], 4);
 });
+
+test('redrawn pictures are matched to their pieces by colour and outline', async () => {
+  const { matchPictures } = await import('../js/insights.js');
+  const items = [
+    { id: 'navy-shirt', hex: '#26324d', shape: 0.9 },
+    { id: 'navy-jeans', hex: '#2a3552', shape: 0.45 },
+    { id: 'rust-sweater', hex: '#a34a28', shape: 1.0 },
+  ];
+  // Same pieces, slightly shifted colours, given in another order.
+  const pictures = [{ hex: '#a84f2c', shape: 0.95 }, { hex: '#283350', shape: 0.48 }, { hex: '#25304b', shape: 0.88 }];
+  assert.deepEqual(matchPictures(pictures, items), ['rust-sweater', 'navy-jeans', 'navy-shirt']);
+  // A picture of something that is not in the wardrobe is left unmatched, and no piece is used twice.
+  assert.deepEqual(matchPictures([{ hex: '#e8d24a', shape: 1 }, { hex: '#a34a28', shape: 1 }, { hex: '#a44b29', shape: 1 }], items), [null, 'rust-sweater', null]);
+  // Pieces saved before outlines were recorded still match on colour.
+  assert.deepEqual(matchPictures([{ hex: '#a34a28', shape: 1 }], [{ id: 'old', hex: '#a04826' }]), ['old']);
+});
