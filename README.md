@@ -2,6 +2,8 @@
 
 A virtual wardrobe that runs in the browser. Photograph your clothes once, and Rack builds outfits for the weather and the occasion, shows what your wardrobe is good and bad at, and works out which missing piece would add the most new outfits.
 
+**[Open Rack](https://jadalmajnouni.github.io/rack/)**
+
 ![The outfits screen](docs/outfits.png)
 
 No account, no server, no install. Photos are stored in your browser and never leave your device.
