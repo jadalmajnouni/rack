@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rack: your wardrobe, in the browser</title>
+<meta name="claude:search" content="Rack is a virtual wardrobe app. Add photos of your clothes, and it cuts each piece out, reads its colour, builds outfits for the occasion and temperature, and shows which missing pieces would add the most new outfits. Opens with a drawn sample wardrobe. Also called a digital closet or outfit planner.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A virtual wardrobe that runs in your browser. Photograph your clothes, get outfits, see what is missing. Photos never leave your device.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#closet" aria-label="Rack, home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 9a3 3 0 1 0-3-3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M16 9v3L3.5 22.5c-1 .9-.4 2.5 1 2.5h23c1.4 0 2-1.6 1-2.5L16 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>
+    <span>Rack</span>
+  </a>
+  <nav aria-label="Sections">
+    <a href="#closet">Closet</a>
+    <a href="#outfits">Outfits</a>
+    <a href="#insights">Insights</a>
+    <a href="#gaps">Gaps</a>
+  </nav>
+  <button class="ghost" id="dataOpen">Data</button>
+</header>
+
+<div class="notice" id="sampleNote" hidden>
+  <p><b>This is a sample wardrobe.</b> Look around, then start your own.</p>
+  <button class="btn small" id="startOwn">Start my own</button>
+</div>
+
+<main>
+  <section id="view-closet" hidden></section>
+  <section id="view-outfits" hidden></section>
+  <section id="view-insights" hidden></section>
+  <section id="view-gaps" hidden></section>
+</main>
+
+<input type="file" id="files" accept="image/*" multiple hidden>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+
+<dialog id="editor" aria-labelledby="editorTitle">
+  <form id="editorForm" method="dialog">
+    <div class="editor-pic" id="editorPic"></div>
+    <div class="editor-fields">
+      <h2 id="editorTitle">Edit piece</h2>
+      <label>Name<input name="name" id="f-name" maxlength="60" required autocomplete="off"></label>
+      <div class="two">
+        <label>Category<select name="category" id="f-category"></select></label>
+        <label>Type<select name="type" id="f-type"></select></label>
+      </div>
+      <div class="two">
+        <label>Colour<span class="colour-row"><input type="color" name="hex" id="f-hex"><span id="f-hexname"></span></span></label>
+        <label>Price paid<input name="price" id="f-price" type="number" min="0" step="1" inputmode="decimal" placeholder="Optional"></label>
+      </div>
+      <div id="f-swatches" class="swatches"></div>
+      <div class="two">
+        <label>How dressy<select name="formality" id="f-formality"></select></label>
+        <label>How warm<select name="warmth" id="f-warmth"></select></label>
+      </div>
+      <label class="check"><input type="checkbox" name="away" id="f-away"> Not available right now (in the wash, stored away)</label>
+      <div class="row">
+        <button class="btn" value="save">Save</button>
+        <button class="btn quiet" type="button" id="editorCancel">Cancel</button>
+        <button class="link danger" type="button" id="editorDelete">Delete</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="data" aria-labelledby="dataTitle">
+  <div class="sheet">
+    <h2 id="dataTitle">Your data</h2>
+    <p id="dataWhere"></p>
+    <div class="stack">
+      <button class="btn quiet" id="exportBtn">Save a backup file</button>
+      <button class="btn quiet" id="importBtn">Restore from a backup file</button>
+      <button class="btn quiet" id="sampleBtn">Load the sample wardrobe</button>
+      <button class="btn quiet danger" id="eraseBtn">Erase everything</button>
+    </div>
+    <p class="small" id="dataMsg" role="status"></p>
+    <div class="row"><button class="btn" id="dataClose">Done</button></div>
+  </div>
+</dialog>
+
+<div id="toast" role="status" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
