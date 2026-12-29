@@ -13,6 +13,8 @@ No account, no server, no install. Photos are stored in your browser and never l
 - **Insights.** Your colour palette, how many good outfits you have for each kind of day, which pieces do the most work, which are hard to pair, and cost per wear.
 - **Gaps.** A ranked list of common pieces you do not own, each with the number of new outfits it would add. If you have nothing at all for some situation (business, say), it finds the shortest shopping list that gets you there.
 
+Rack cuts a photo out but does not redraw it. If you want pressed, store-style pictures, the closet has a prompt to give an image-editing tool of your choice, and **Replace picture** swaps the result in while keeping your original photo. That step is optional and is the only one where a photo leaves your device.
+
 Try it with the built-in sample wardrobe first: open the page and press **Try the sample wardrobe**.
 
 ## Run it

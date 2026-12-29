@@ -36,6 +36,7 @@
 </main>
 
 <input type="file" id="files" accept="image/*" multiple hidden>
+<input type="file" id="picFile" accept="image/*" hidden>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
 <dialog id="editor" aria-labelledby="editorTitle">
@@ -56,6 +57,10 @@
       <div class="two">
         <label>How dressy<select name="formality" id="f-formality"></select></label>
         <label>How warm<select name="warmth" id="f-warmth"></select></label>
+      </div>
+      <div class="row" id="f-picrow">
+        <button class="btn small quiet" type="button" id="picReplace">Replace picture</button>
+        <button class="link" type="button" id="picRevert" hidden>Back to my original photo</button>
       </div>
       <label class="check"><input type="checkbox" name="away" id="f-away"> Not available right now (in the wash, stored away)</label>
       <div class="row">

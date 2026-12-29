@@ -91,6 +91,12 @@ button.hang:hover .tile { translate: 0 3px; }
 .drop { display: none; margin-bottom: 8px; padding: 28px; border: 2px dashed var(--accent); border-radius: 14px; text-align: center; color: var(--accent); font-weight: 600; }
 .dragging .drop { display: block; }
 
+details.tip { margin: 4px 0 0; }
+.tip summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.tip > div { display: grid; gap: 12px; max-width: 760px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.tip blockquote { margin: 0; padding: 12px 14px; border-left: 4px solid var(--accent); background: var(--bg); font-size: 15px; user-select: all; }
+.tip .row .small { flex: 1 1 260px; }
+
 /* outfits */
 .seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 999px; padding: 3px; }
 .seg button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 999px; background: none; font-weight: 600; color: var(--muted); }

@@ -12,6 +12,8 @@ const plural = (n, word, many = word + 's') => `${n} ${n === 1 ? word : many}`;
 const today = () => new Date().toLocaleDateString('en-CA');
 const VIEWS = ['closet', 'outfits', 'insights', 'gaps'];
 
+const CLEAN_PROMPT = 'Redraw this exact garment as a clean online-store product photo: only the garment, laid flat and pressed with no creases, seen from the front, centred, evenly lit, on a fully transparent background, saved as a PNG. Do not change its colour, fabric, pattern, logos, buttons, pockets or proportions. No person, hanger, shadow, props or text.';
+
 const state = {
   items: [],
   outfits: [],
@@ -137,6 +139,14 @@ function renderCloset() {
       </div>
     </div>
     <div id="drop" class="drop">Drop photos anywhere on this page</div>
+    <details class="tip">
+      <summary>Want clean, store-style pictures?</summary>
+      <div>
+        <p>Rack cuts your photo out but does not redraw it, so creases stay. An image tool that edits pictures (ChatGPT or Gemini, for example) can turn the photo into a flat, pressed product shot. Give it your photo with this prompt, save the result, then open the piece here and press <b>Replace picture</b>. Your original photo is kept, so you can switch back.</p>
+        <blockquote id="cleanPrompt">${esc(CLEAN_PROMPT)}</blockquote>
+        <div class="row"><button class="btn small quiet" data-do="copyPrompt">Copy prompt</button><span class="small">Check the result against the real piece. These tools can shift a colour or invent a detail, and your photo is sent to that service.</span></div>
+      </div>
+    </details>
     ${state.busy.length ? `<div class="group"><h2>Reading photos</h2><div class="rail"></div><div class="hangers">${state.busy.map((b) => `<span class="hang busy"><span class="tile photo"><img src="${esc(b.url)}" alt=""><em>${esc(b.status)}</em></span></span>`).join('')}</div></div>` : ''}
     ${groups.map(([cat, list]) => `
       <div class="group">
@@ -364,6 +374,8 @@ function openEditor(item) {
   $('f-price').value = item.price ?? '';
   $('f-away').checked = !!item.away;
   $('editorDelete').hidden = !byId(item.id);
+  $('picReplace').textContent = item.img ? 'Replace picture' : 'Add a picture';
+  $('picRevert').hidden = !item.original;
   $('f-swatches').innerHTML = (item.colours || []).length > 1
     ? `<span class="muted">Found in the photo:</span>${item.colours.map((c) => `<button type="button" class="dot big" style="background:${esc(c.hex)}" data-hex="${esc(c.hex)}" aria-label="Use ${esc(colorName(c.hex))}"></button>`).join('')}`
     : '';
@@ -376,6 +388,30 @@ function previewEditor() {
   $('editorPic').innerHTML = `<img src="${esc(pic(it))}" alt="">`;
   $('editorPic').classList.toggle('photo', it.cut === false);
   $('f-hexname').textContent = colorName(it.hex);
+}
+
+// Swap in a cleaner picture of the same piece. The first photo is kept as
+// `original`, and details the owner already confirmed are left alone.
+async function replacePicture(file) {
+  const it = state.editing;
+  if (!it) return;
+  try {
+    const next = await readPhoto(file);
+    state.editing = { ...it, img: next.img, cut: next.cut, original: it.original || (it.img ? { img: it.img, cut: it.cut } : undefined) };
+    $('picRevert').hidden = !state.editing.original;
+    $('picReplace').textContent = 'Replace picture';
+    previewEditor();
+  } catch (e) {
+    toast(e.message || 'That picture could not be read.');
+  }
+}
+
+function revertPicture() {
+  const it = state.editing;
+  if (!it?.original) return;
+  state.editing = { ...it, img: it.original.img, cut: it.original.cut, original: undefined };
+  $('picRevert').hidden = true;
+  previewEditor();
 }
 
 async function saveEditor() {
@@ -452,7 +488,8 @@ async function importData(file) {
     const data = JSON.parse(await file.text());
     if (data.app !== 'rack' || !Array.isArray(data.items)) throw new Error('not a backup');
     const okItem = (i) => i && typeof i.id === 'string' && CATEGORIES[i.category] && /^#[0-9a-f]{6}$/i.test(i.hex) &&
-      (!i.img || /^data:image\/(png|jpeg|webp);base64,/.test(i.img));
+      (!i.img || /^data:image\/(png|jpeg|webp);base64,/.test(i.img)) &&
+      (!i.original || /^data:image\/(png|jpeg|webp);base64,/.test(i.original.img || ''));
     const items = data.items.filter(okItem);
     await eraseAll();
     for (const i of items) await putItem(i);
@@ -496,6 +533,9 @@ document.addEventListener('click', async (e) => {
   if (d.do === 'add') $('files').click();
   else if (d.do === 'sample') loadSample();
   else if (d.do === 'blank') openEditor({ id: newId(), name: '', category: 'top', type: 'tee', hex: '#8c8e91', formality: 2, warmth: 1 });
+  else if (d.do === 'copyPrompt') {
+    try { await navigator.clipboard.writeText(CLEAN_PROMPT); toast('Prompt copied.'); } catch { toast('Select the prompt text and copy it.'); }
+  }
   else if (d.do === 'unit') { state.settings.unit = state.settings.unit === 'F' ? 'C' : 'F'; saveSettings(); renderOutfits(); }
   else if (d.do === 'clearMust') { state.must = []; renderOutfits(); }
   else if (d.edit) { const it = byId(d.edit); if (it) openEditor(it); }
@@ -570,6 +610,9 @@ $('f-type').addEventListener('change', () => {
   previewEditor();
 });
 $('f-hex').addEventListener('input', previewEditor);
+$('picReplace').onclick = () => $('picFile').click();
+$('picFile').addEventListener('change', (e) => { if (e.target.files[0]) replacePicture(e.target.files[0]); e.target.value = ''; });
+$('picRevert').onclick = revertPicture;
 $('editorForm').addEventListener('submit', (e) => { e.preventDefault(); $('editor').close(); saveEditor(); });
 $('editorCancel').onclick = () => $('editor').close();
 $('editorDelete').onclick = async () => {
