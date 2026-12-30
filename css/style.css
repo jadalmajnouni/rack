@@ -107,7 +107,8 @@ dialog#matcher { width: min(560px, calc(100vw - 24px)); }
 @media (max-width: 480px) { .match { grid-template-columns: 64px auto 64px; } .match .tile { width: 64px; } .match label { grid-column: 1 / -1; } }
 .job { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0 0; padding: 10px 16px; max-width: 760px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .job span { flex: 1 1 200px; font-variant-numeric: tabular-nums; }
-.picks { display: grid; gap: 14px; margin-bottom: 14px; }
+.picks { display: grid; gap: 14px; margin: 22px 0 14px; }
+.picks h2:focus { outline: none; }
 .picks h2 { font: 500 22px/1.2 var(--serif); }
 .btn:disabled { opacity: 0.55; cursor: default; }
 
@@ -189,6 +190,7 @@ dialog::backdrop { background: rgb(20 18 12 / 0.55); }
 .editor-fields h2, .sheet h2 { font: 500 24px/1.2 var(--serif); }
 label { display: grid; gap: 5px; font-size: 14px; font-weight: 600; }
 input:not([type="checkbox"], [type="range"], [type="color"], [type="file"]), select { width: 100%; min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--bg); font-weight: 400; font-size: 16px; }
+textarea { width: 100%; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; font: 400 16px/1.45 var(--sans); resize: vertical; }
 input[type="color"] { width: 54px; height: 44px; padding: 3px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--bg); }
 .colour-row { display: flex; align-items: center; gap: 10px; font-weight: 400; font-size: 15px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -200,6 +202,8 @@ input[type="color"] { width: 54px; height: 44px; padding: 3px; border: 1.5px sol
 .stack .btn { justify-content: center; }
 .sheet { width: min(460px, 100%); margin: auto; }
 dialog#data, dialog#confirm { width: min(460px, calc(100vw - 24px)); }
+dialog#chat { width: min(560px, calc(100vw - 24px)); }
+#chat .sheet { width: 100%; }
 dialog#settings { width: min(520px, calc(100vw - 24px)); }
 #settings .sheet { width: 100%; }
 

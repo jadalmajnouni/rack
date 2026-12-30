@@ -1,10 +1,11 @@
 import { CATEGORIES, TYPES, OCCASIONS, FORMALITY, WARMTH, SCENARIOS, typeLabel, firstType } from './catalog.js';
 import { colorName, hexToLch } from './color.js';
 import { suggest, scoreOutfit, outfitIds, outfitTitle, GOOD } from './outfits.js';
-import { survey, stats, versatility, findGaps, observations, starterKit, matchPictures } from './insights.js';
+import { survey, stats, versatility, findGaps, gainFrom, observations, starterKit, matchPictures } from './insights.js';
 import { openStore, newId } from './store.js';
 import { readPhoto, toJpeg } from './photo.js';
 import { CLAUDE_MODELS, DEFAULT_MODEL, IMAGE_MODEL, estimateTags, estimateIdeas, estimateClean, showCost, tagPhoto, outfitIdeas, cleanPicture } from './assist.js';
+import { chatQuestion, readReply } from './chat.js';
 import { SAMPLE_ITEMS, sampleWears, artFor } from './sample.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +28,7 @@ const state = {
   keys: { id: 'keys', claude: '', gemini: '', model: DEFAULT_MODEL, spent: 0 }, // the owner's own service keys, kept in this browser only
   job: null, // a batch that is running: { label, done, total, stop }
   ideas: null, // outfits Claude suggested: { occasion, temp, list }
+  advice: null, // what Claude said about the wardrobe: { insights, missing, code }
 };
 let store;
 let cache = null; // survey result for the current items
@@ -79,7 +81,7 @@ async function loadSample() {
 
 async function eraseAll() {
   for (const s of ['items', 'outfits', 'wears']) { try { await store.clear(s); } catch { /* nothing to clear */ } }
-  state.items = []; state.outfits = []; state.wears = []; state.must = [];
+  state.items = []; state.outfits = []; state.wears = []; state.must = []; state.ideas = null; state.advice = null;
   cache = null;
   render();
 }
@@ -263,14 +265,14 @@ function renderOutfits() {
   }
   let picks = '';
   if (state.tab !== 'saved' && state.ideas && state.ideas.occasion === occasion && state.ideas.temp === temp) {
-    const list = state.ideas.list.map((i) => ({ i, o: outfitFromIds(i.ids) })).filter((x) => x.o);
+    const list = state.ideas.list.map((i) => ({ i, o: outfitFromIds(i.ids) })).filter((x) => x.o && ctx.must.every((m) => x.o[m.category] === m));
     if (list.length) {
-      picks = `<div class="picks"><div class="row"><h2>Claude's picks</h2><button class="link" data-do="clearIdeas">Hide</button></div>
+      picks = `<div class="picks"><div class="row"><h2 tabindex="-1">Claude's picks</h2><button class="link" data-do="clearIdeas">Hide</button></div>
         <div class="outfits">${list.map(({ i, o }) => { const s = scoreOutfit(o, ctx); return outfitCard({ ...o, ...s, notes: [i.reason, ...s.notes].filter(Boolean) }); }).join('')}</div>
         <h2>Rack's ranking</h2></div>`;
     }
   }
-  const wearable = state.items.filter((i) => !i.away && i.category !== 'accessory').length;
+  const wearable = wearables().length;
   const askBtn = state.keys.claude && state.tab !== 'saved'
     ? `<button class="btn small quiet" data-do="ideas"${state.asking ? ' disabled' : ''}>${state.asking ? 'Asking Claude' : `Ask Claude for ideas · about ${showCost(estimateIdeas(wearable, state.keys.model))}`}</button>`
     : '';
@@ -290,6 +292,7 @@ function renderOutfits() {
         <input type="range" id="temp" min="-5" max="38" step="1" value="${temp}" aria-label="Temperature">
       </label>
       <button class="link" data-do="unit">Use ${state.settings.unit === 'F' ? '°C' : '°F'}</button>
+      ${state.tab !== 'saved' ? '<button class="btn small quiet" data-chat="outfits">Ask Claude for free</button>' : ''}
       ${askBtn}
     </div>
     ${state.must.length ? `<p class="around">Building around ${state.must.map(byId).filter(Boolean).map((i) => `<b>${esc(i.name)}</b>`).join(' and ')}. <button class="link" data-do="clearMust">Clear</button></p>` : ''}
@@ -373,6 +376,28 @@ function renderInsights() {
 
 // ---------- gaps ----------
 
+// Claude's view of the wardrobe. The gain is Rack's own count, not Claude's.
+function adviceBlock(result, shop) {
+  if (!state.advice) return '';
+  const { insights, missing } = state.advice;
+  const wearable = state.items.filter((i) => !i.away);
+  return `<div class="picks"><div class="row"><h2 tabindex="-1">Claude's view</h2><button class="link" data-do="clearAdvice">Hide</button></div>
+    ${state.advice.code === question('missing').code ? '' : '<p class="muted">Your wardrobe has changed since Claude said this. Ask again for a fresh view.</p>'}
+    ${insights.length ? `<ul class="notes">${insights.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    ${missing.length ? `<div class="gaps">${missing.map(({ piece, pairs, reason }) => {
+      const { gain } = gainFrom(piece, wearable, result);
+      const goes = pairs.map(byId).filter(Boolean).map((i) => i.name);
+      return `<article class="gap">${tile(piece)}<div>
+          <h3>${esc(piece.name)}</h3>
+          <p class="${gain ? 'gain' : 'small'}">${gain ? `+${plural(gain, 'look')}` : 'No new looks by Rack\'s count'}</p>
+          <p class="muted">${esc(reason)}</p>
+          ${goes.length ? `<p class="small">Goes with ${esc(goes.join(', '))}</p>` : ''}
+          <a class="link" href="${esc(shop(piece.name))}" target="_blank" rel="noopener">Search for one</a>
+        </div></article>`;
+    }).join('')}</div>` : ''}
+    <h2>Rack's count</h2></div>`;
+}
+
 function renderGaps() {
   const el = $('view-gaps');
   const tops = state.items.filter((i) => i.category === 'top').length;
@@ -388,7 +413,9 @@ function renderGaps() {
   const shop = (name) => `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(name.toLowerCase())}`;
 
   el.innerHTML = `
-    <div class="head"><div><h1>What is missing</h1><p class="muted">Each idea was tested by adding it to your wardrobe and counting the good looks that appear. You have ${a.result.total} now.</p></div></div>
+    <div class="head"><div><h1>What is missing</h1><p class="muted">Each idea was tested by adding it to your wardrobe and counting the good looks that appear. You have ${a.result.total} now.</p></div>
+      ${['top', 'bottom'].every((c) => wearables().some((i) => i.category === c)) ? '<button class="btn small quiet" data-chat="missing">Ask Claude for free</button>' : ''}</div>
+    ${adviceBlock(a.result, shop)}
     ${notes.length ? `<ul class="notes">${notes.map((n) => `<li class="${n.kind}">${esc(n.text)}</li>`).join('')}</ul>` : ''}
     ${a.gaps.length ? `<h2 class="section">Would add the most</h2>
     <div class="gaps">${a.gaps.map((g, n) => `
@@ -589,14 +616,56 @@ async function cleanAll() {
   if (yes) runJob('Redrawing picture', toClean, cleanStep, 'redrawn');
 }
 
+const wearables = () => state.items.filter((i) => !i.away && i.category !== 'accessory');
+// A piece the owner is building around counts even if it is marked away.
+const ideaItems = () => state.items.filter((i) => i.category !== 'accessory' && (!i.away || state.must.includes(i.id)));
+
+// ---------- asking Claude by hand, for free ----------
+
+let chat = null; // the question on screen: { kind, items, ctx, code, text }
+
+function question(kind) {
+  const { occasion, temp } = state.settings;
+  const outfits = kind === 'outfits';
+  const items = outfits ? ideaItems() : wearables();
+  const ctx = outfits
+    ? { occasion, temp, must: state.must.map(byId).filter(Boolean) }
+    : { looks: analysis().result.looks, away: state.items.filter((i) => i.away) };
+  return { kind, items, ctx, ...chatQuestion(kind, items, ctx) };
+}
+
+function openChat(kind) {
+  chat = question(kind);
+  $('chatTitle').textContent = kind === 'outfits' ? 'Outfit ideas from Claude' : 'What Claude thinks is missing';
+  $('chatText').value = chat.text;
+  $('chatReply').value = '';
+  $('chatMsg').textContent = '';
+  $('chat').showModal();
+}
+
+function useReply() {
+  try {
+    const got = readReply(chat.kind, $('chatReply').value, chat.items, chat.code, chat.ctx.must);
+    if (chat.kind === 'outfits') state.ideas = { occasion: chat.ctx.occasion, temp: chat.ctx.temp, list: got };
+    else state.advice = { ...got, code: chat.code };
+  } catch (e) {
+    $('chatMsg').textContent = e.message;
+    return;
+  }
+  $('chat').close();
+  render();
+  document.querySelector(`#view-${chat.kind === 'outfits' ? 'outfits' : 'gaps'} .picks h2`)?.focus();
+}
+
 async function askIdeas() {
   if (state.asking || !state.keys.claude) return;
   const { occasion, temp } = state.settings;
-  const items = state.items.filter((i) => !i.away && i.category !== 'accessory');
+  const items = ideaItems();
+  const must = state.must.map(byId).filter(Boolean);
   state.asking = true;
   renderOutfits();
   try {
-    const { ideas, spent } = await outfitIdeas(state.keys.claude, state.keys.model, items, { occasion, temp });
+    const { ideas, spent } = await outfitIdeas(state.keys.claude, state.keys.model, items, { occasion, temp, must });
     await addSpent(spent);
     state.ideas = { occasion, temp, list: ideas };
     toast(ideas.length ? `Claude picked ${plural(ideas.length, 'outfit')}, about ${showCost(spent)}.` : 'Claude did not find an outfit that fits the pieces.');
@@ -791,6 +860,8 @@ document.addEventListener('click', async (e) => {
   else if (d.do === 'cleanAll') cleanAll();
   else if (d.do === 'stopJob') { if (state.job) { state.job.stop = true; renderCloset(); } }
   else if (d.do === 'ideas') askIdeas();
+  else if (d.chat) openChat(d.chat);
+  else if (d.do === 'clearAdvice') { state.advice = null; renderGaps(); }
   else if (d.do === 'clearIdeas') { state.ideas = null; renderOutfits(); }
   else if (d.do === 'unit') { state.settings.unit = state.settings.unit === 'F' ? 'C' : 'F'; saveSettings(); renderOutfits(); }
   else if (d.do === 'clearMust') { state.must = []; renderOutfits(); }
@@ -898,6 +969,16 @@ $('picTag').onclick = () => editorExtra($('picTag'), async () => {
   previewEditor();
   return spent;
 });
+
+$('chatCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(chat.text); $('chatMsg').textContent = 'Question copied.'; } catch {
+    $('chatText').closest('details').open = true;
+    $('chatText').select();
+    $('chatMsg').textContent = 'Copying is blocked here. The question is selected below, so copy it from there.';
+  }
+};
+$('chatUse').onclick = useReply;
+$('chatCancel').onclick = () => $('chat').close();
 
 $('setOpen').onclick = openSettings;
 $('k-model').addEventListener('change', settingsNotes);

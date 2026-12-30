@@ -71,6 +71,18 @@ const sameJob = (a, b) =>
   (a.type === 'shorts') === (b.type === 'shorts') &&
   labDistance(a.hex, b.hex) < 0.1;
 
+// How many good looks one more piece would add, and in which scenarios.
+export function gainFrom(piece, items, result = survey(items)) {
+  const withIt = survey([...items, piece], { must: [piece] });
+  const where = [];
+  for (const sc of SCENARIOS) {
+    let added = 0;
+    for (const pair of withIt.looks[sc.id].keys()) if (!result.looks[sc.id].has(pair)) added++;
+    if (added) where.push({ scenario: sc, added });
+  }
+  return { gain: where.reduce((n, w) => n + w.added, 0), where: where.sort((a, b) => b.added - a.added) };
+}
+
 // Tries adding each staple and measures how many new looks appear.
 // Returns suggestions, biggest gain first, with where the gain lands.
 export function findGaps(items, result = survey(items), { limit = 6 } = {}) {
@@ -78,16 +90,8 @@ export function findGaps(items, result = survey(items), { limit = 6 } = {}) {
   const out = [];
   for (const staple of STAPLES) {
     if (wearable.some((it) => sameJob(it, staple))) continue;
-    const withIt = survey([...wearable, staple], { must: [staple] });
-    let gain = 0;
-    const where = [];
-    for (const sc of SCENARIOS) {
-      let added = 0;
-      for (const pair of withIt.looks[sc.id].keys()) if (!result.looks[sc.id].has(pair)) added++;
-      if (added) where.push({ scenario: sc, added });
-      gain += added;
-    }
-    if (gain > 0) out.push({ staple, gain, where: where.sort((a, b) => b.added - a.added) });
+    const { gain, where } = gainFrom(staple, wearable, result);
+    if (gain > 0) out.push({ staple, gain, where });
   }
   out.sort((a, b) => b.gain - a.gain);
   // Do not fill the list with five T-shirts: at most two ideas per category.

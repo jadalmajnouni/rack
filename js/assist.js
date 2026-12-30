@@ -197,21 +197,24 @@ export const IDEAS_SCHEMA = {
   additionalProperties: false,
 };
 
-// Only words about each piece are sent for outfit ideas, never the photos.
-export function ideasPrompt(items, { occasion, temp }) {
-  const lines = items.map((it, n) => {
+// Only words about each piece are sent, never the photos.
+export function wardrobeLines(items) {
+  return items.map((it, n) => {
     const bits = [typeLabel(it), colorName(it.hex), it.pattern && it.pattern !== 'plain' ? it.pattern : '', it.fabric, FORMALITY[it.formality]?.toLowerCase(), `${WARMTH[it.warmth]?.toLowerCase()} weight`];
     return `${n + 1}. [${it.category}] ${it.name}: ${bits.filter(Boolean).join(', ')}`;
-  });
+  }).join('\n');
+}
+
+export function ideasPrompt(items, { occasion, temp, must = [] }) {
   return `Here is a wardrobe. Put together the three best outfits from it for this occasion: ${OCCASIONS[occasion]?.label || occasion}, about ${Math.round(temp)}°C outside.
 
-${lines.join('\n')}
+${wardrobeLines(items)}
 
-Each outfit needs one top and one bottom, given by their numbers. shoes and outer are optional: use 0 when the outfit has none or the wardrobe has nothing suitable. Use each piece only in its own slot, and make the three outfits clearly different from each other.
+Each outfit needs one top and one bottom, given by their numbers. shoes and outer are optional: use 0 when the outfit has none or the wardrobe has nothing suitable. Use each piece only in its own slot, and make the three outfits clearly different from each other.${must.length ? ` Every outfit has to include: ${must.map((m) => m.name).join(' and ')}.` : ''}
 reason: one plain sentence on why the outfit works, naming the colours or textures that make it.`;
 }
 
-export function pickIdeas(answer, items) {
+export function pickIdeas(answer, items, must = []) {
   const at = (n, category) => {
     const it = Number.isInteger(n) ? items[n - 1] : null;
     return it && it.category === category ? it : null;
@@ -223,7 +226,7 @@ export function pickIdeas(answer, items) {
     if (!top || !bottom) continue;
     const ids = [at(o.outer, 'outer'), top, bottom, at(o.shoes, 'shoes')].filter(Boolean).map((i) => i.id);
     const key = ids.join(',');
-    if (seen.has(key)) continue;
+    if (seen.has(key) || must.some((m) => !ids.includes(m.id))) continue;
     seen.add(key);
     out.push({ ids, reason: typeof o.reason === 'string' ? o.reason.trim().slice(0, 240) : '' });
   }
@@ -232,7 +235,7 @@ export function pickIdeas(answer, items) {
 
 export async function outfitIdeas(key, model, items, ctx) {
   const { value, spent } = await askClaude(key, model, [{ type: 'text', text: ideasPrompt(items, ctx) }], IDEAS_SCHEMA, 6000);
-  return { ideas: pickIdeas(value, items), spent };
+  return { ideas: pickIdeas(value, items, ctx.must), spent };
 }
 
 // ---------- clean pictures ----------

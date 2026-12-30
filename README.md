@@ -15,9 +15,13 @@ No account, no server, no install. Photos are stored in your browser and never l
 - **Insights.** Your colour palette, how many good outfits you have for each kind of day, which pieces do the most work, which are hard to pair, and cost per wear.
 - **Gaps.** A ranked list of common pieces you do not own, each with the number of new outfits it would add. If you have nothing at all for some situation (business, say), it finds the shortest shopping list that gets you there.
 
+### Claude's opinion, for free
+
+**Ask Claude for free** on the Outfits and Gaps pages needs no key. Rack writes a question listing your pieces in words, you paste it into an ordinary Claude chat (a free account is enough, within its usage limits), and paste the reply back. Outfits shows Claude's picks with reasons. Gaps shows what Claude thinks of the wardrobe and which pieces are missing, each with Rack's own count of the looks it would add. The reply is checked before it is shown, and one that belongs to an older version of your wardrobe is turned away. The answer stays until you reload the page.
+
 ### Optional extras, with your own keys
 
-Everything above runs in the browser with no account and no network calls. Two extras are switched on only if you paste your own API key into **Settings**:
+Everything above runs in the browser with no key and no network calls from Rack. These extras are switched on only if you paste your own API key into **Settings**:
 
 | Extra | Service | What is sent | Cost |
 | --- | --- | --- | --- |
@@ -37,7 +41,7 @@ Try it with the built-in sample wardrobe first: open the page and press **Try th
 git clone https://github.com/jadalmajnouni/rack.git
 cd rack
 npm start        # serves the folder at http://localhost:8000
-npm test         # 31 tests, Node 20 or newer, no dependencies
+npm test         # 55 tests, Node 20 or newer, no dependencies
 ```
 
 Any static file server works. The page uses ES modules, so it has to be served over http and not opened as a file.
@@ -52,6 +56,8 @@ Everything is plain JavaScript with no dependencies and no build step.
 | `js/color.js` | Colour maths in OKLab: distance, neutrals, names |
 | `js/outfits.js` | Scores an outfit and generates the best ones |
 | `js/insights.js` | Counts what the wardrobe can do and finds the gaps |
+| `js/chat.js` | Writes the question for a Claude chat and checks the pasted reply |
+| `js/assist.js` | The optional extras that use your own key |
 | `js/store.js` | IndexedDB storage with an in-memory fallback |
 | `js/app.js`, `js/photo.js` | The interface and the canvas work |
 

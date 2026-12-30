@@ -96,7 +96,7 @@
 <dialog id="settings" aria-labelledby="setTitle">
   <form class="sheet" id="setForm" method="dialog">
     <h2 id="setTitle">Settings</h2>
-    <p>Rack works without anything on this page. These two extras use an outside service through <b>your own key</b>, and you pay that service for what you use. A key is kept only in this browser on this device. It is never put in a backup file.</p>
+    <p>Rack works without anything on this page. Claude's outfit ideas and missing pieces are free through <b>Ask Claude for free</b> on the Outfits and Gaps pages. The extras below get outfit ideas without the copying, or work on photos. They use an outside service through <b>your own key</b>, and you pay that service for what you use. A key is kept only in this browser on this device. It is never put in a backup file.</p>
     <label>Claude key, to read photos and suggest outfits
       <input type="password" id="k-claude" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
     </label>
@@ -114,6 +114,30 @@
       <button class="link danger" type="button" id="setForget">Remove both keys</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="chat" aria-labelledby="chatTitle">
+  <div class="sheet">
+    <h2 id="chatTitle"></h2>
+    <p>This uses an ordinary Claude chat, so it needs no key. A free Claude account is enough, within its usage limits.</p>
+    <div class="row">
+      <button class="btn" id="chatCopy">1. Copy the question</button>
+      <a class="btn quiet" href="https://claude.ai/new" target="_blank" rel="noopener">2. Open Claude</a>
+    </div>
+    <details class="tip">
+      <summary>See what the question says</summary>
+      <textarea id="chatText" rows="8" readonly aria-label="The question for Claude"></textarea>
+    </details>
+    <label>3. Paste Claude's whole reply here
+      <textarea id="chatReply" rows="5" autocomplete="off" spellcheck="false"></textarea>
+    </label>
+    <p class="small" id="chatMsg" role="status"></p>
+    <div class="row">
+      <button class="btn" id="chatUse">Show in Rack</button>
+      <button class="btn quiet" id="chatCancel">Cancel</button>
+    </div>
+    <p class="small">The question lists your pieces in words. No photos are included, and nothing is sent until you paste it into Claude yourself. Rack shows the answer until you reload the page, so save any outfit you like.</p>
+  </div>
 </dialog>
 
 <dialog id="matcher" aria-labelledby="matcherTitle">
