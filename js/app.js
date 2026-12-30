@@ -10,7 +10,8 @@ import { boardPath } from './pins.js';
 import { readPhoto, readColours, toJpeg } from './photo.js';
 import { CLAUDE_MODELS, DEFAULT_MODEL, IMAGE_MODEL, estimateTags, estimateIdeas, estimateStyle, estimateClean, showCost, tagPhoto, outfitIdeas, askStyle, cleanPicture } from './assist.js';
 import { chatQuestion, readReply, stylePrompt, pickStyle } from './chat.js';
-import { SAMPLE_ITEMS, sampleWears, artFor } from './sample.js';
+import { SAMPLE_ITEMS, sampleWears } from './sample.js';
+import { studioPic, stepLook } from './cloth.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
@@ -27,6 +28,8 @@ const state = {
   settings: { id: 'main', occasion: 'casual', temp: 20, unit: /-US$/.test(navigator.language || '') ? 'F' : 'C' },
   must: [], // item ids the suggestions have to include
   tab: 'suggested',
+  look: 0, // which look is on the Outfits page
+  gap: 0, // which missing piece is on the Gaps page
   busy: [], // photos being read
   editing: null,
   keys: { id: 'keys', claude: '', gemini: '', model: DEFAULT_MODEL, spent: 0 }, // the owner's own service keys, kept in this browser only
@@ -44,7 +47,8 @@ let sync = null;
 let store;
 let cache = null; // survey result for the current items
 
-const pic = (item) => item.img || artFor(item);
+const pic = studioPic;
+const calm = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 const byId = (id) => state.items.find((i) => i.id === id);
 const isSample = () => state.items.length > 0 && state.items.every((i) => i.sample);
 const money = (v) => '$' + Math.round(v).toLocaleString('en-US');
@@ -125,16 +129,15 @@ function toast(text, action, fn) {
   toastTimer = setTimeout(() => (t.hidden = true), 6000);
 }
 
-const tile = (item, extra = '') =>
-  `<span class="tile${item.cut === false ? ' photo' : ''}"><img src="${esc(pic(item))}" alt="" loading="lazy">${extra}</span>`;
+const tile = (item) =>
+  `<span class="tile is-${esc(item.category)}${item.cut === false ? ' photo' : ''}"><img src="${esc(pic(item))}" alt="" loading="lazy"></span>`;
+
+const ARROWS = {
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4M10 6l-6 6 6 6"/></svg>',
+  next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg>',
+};
 
 const swatch = (hex) => `<i class="dot" style="background:${esc(hex)}"></i>`;
-
-function ring(score) {
-  const v = Math.round(score);
-  const cls = v >= GOOD ? 'good' : v >= 65 ? 'ok' : 'weak';
-  return `<span class="score ${cls}" title="Score out of 100">${v}</span>`;
-}
 
 // ---------- closet ----------
 
@@ -145,15 +148,14 @@ function renderCloset() {
       <div class="hero">
         <div class="hero-text">
           <h1>Photograph your clothes once. Know what to wear every day.</h1>
-          <p>Lay each piece flat, take a picture, and Rack cuts it out, reads its colour and files it. Then it builds outfits for the weather and the occasion, and shows you which missing piece would unlock the most new ones.</p>
+          <p>Lay each piece flat, take a picture, and Rack cuts it out, reads its colour and files it. Then it builds outfits for the weather and the occasion, and shows you which missing piece would add the most new ones.</p>
           <div class="row">
             <button class="btn" data-do="add">Add photos</button>
             <button class="btn quiet" data-do="sample">Try the sample wardrobe</button>
           </div>
           <p class="small">${account.user ? 'Your photos are kept in this browser and in your account.' : 'Your photos stay in this browser. Nothing is uploaded.'}</p>
         </div>
-        <div class="hero-art" aria-hidden="true">
-          <div class="rail"></div>
+        <div class="hero-art paper" aria-hidden="true">
           ${SAMPLE_ITEMS.filter((i) => ['sample-rust-sweater', 'sample-blue-oxford', 'sample-olive-jacket', 'sample-blue-jeans'].includes(i.id)).map((i) => `<span class="hang">${tile(i)}</span>`).join('')}
         </div>
       </div>`;
@@ -161,6 +163,16 @@ function renderCloset() {
   }
   const groups = Object.keys(CATEGORIES).map((cat) => [cat, state.items.filter((i) => i.category === cat)]).filter(([, list]) => list.length);
   const review = state.items.filter((i) => i.review).length;
+  const view = state.settings.closet === 'grid' ? 'grid' : 'rail';
+  // Redrawing keeps the place on the rail and the piece that had the focus.
+  const at = $('rack')?.scrollLeft || 0;
+  const active = el.contains(document.activeElement) ? document.activeElement : null;
+  const focus = active?.dataset.edit ? `[data-edit="${CSS.escape(active.dataset.edit)}"]` : active?.id ? '#' + active.id : '';
+  const hang = (i) => `
+    <button class="hang" data-edit="${esc(i.id)}"${i.away ? ' data-away' : ''}>
+      ${tile(i)}
+      <span class="label"><b>${esc(i.name)}</b><span>${i.review ? 'New, check the details' : i.away ? 'Not available now' : esc(typeLabel(i))}</span></span>
+    </button>`;
   el.innerHTML = `
     <div class="head">
       <div>
@@ -173,27 +185,39 @@ function renderCloset() {
       </div>
     </div>
     <div id="drop" class="drop">Drop photos anywhere on this page</div>
-    ${extras()}
-    ${state.busy.length ? `<div class="group"><h2>Reading photos</h2><div class="rail"></div><div class="hangers">${state.busy.map((b) => `<span class="hang busy"><span class="tile photo"><img src="${esc(b.url)}" alt=""><em>${esc(b.status)}</em></span></span>`).join('')}</div></div>` : ''}
-    ${groups.map(([cat, list]) => `
-      <div class="group">
-        <h2>${CATEGORIES[cat]} <span class="count">${list.length}</span></h2>
-        <div class="rail"></div>
-        <div class="hangers">
-          ${list.map((i) => `
-            <button class="hang${i.away ? ' away' : ''}" data-edit="${esc(i.id)}">
-              ${tile(i, i.review ? '<em>Check</em>' : i.away ? '<em>Away</em>' : '')}
-              <span class="label"><b>${esc(i.name)}</b><span>${swatch(i.hex)}${esc(typeLabel(i))}</span></span>
-            </button>`).join('')}
+    <div class="rack-bar">
+      <div class="jumps" role="group" aria-label="Go to">${groups.map(([cat, list]) => `<button id="jump-${cat}" data-jump="${cat}">${CATEGORIES[cat]} <span class="count">${list.length}</span></button>`).join('')}</div>
+      <div class="rack-tools">
+        ${view === 'rail' ? `<button class="arrow" id="railBack" data-rail="-1" aria-label="Back along the rail">${ARROWS.back}</button><button class="arrow" id="railNext" data-rail="1" aria-label="Further along the rail">${ARROWS.next}</button>` : ''}
+        <div class="which" role="group" aria-label="Closet view">
+          <button id="showRail" data-closet="rail" aria-pressed="${view === 'rail'}">Rail</button>
+          <button id="showGrid" data-closet="grid" aria-pressed="${view === 'grid'}">Grid</button>
         </div>
-      </div>`).join('')}`;
+      </div>
+    </div>
+    <div class="closet paper as-${view}">
+      <div class="rack" id="rack"${view === 'rail' ? ' tabindex="0" role="region" aria-label="Your clothes on the rail"' : ''}>
+        ${state.busy.length ? `<section class="group"><h2>Reading photos</h2><div class="hangers">${state.busy.map((b) => `<span class="hang busy"><span class="tile photo"><img src="${esc(b.url)}" alt=""></span><span class="label"><b>New photo</b><span>${esc(b.status)}</span></span></span>`).join('')}</div></section>` : ''}
+        ${groups.map(([cat, list]) => `<section class="group" id="cat-${cat}"><h2>${CATEGORIES[cat]} <span class="count">${list.length}</span></h2><div class="hangers">${list.map(hang).join('')}</div></section>`).join('')}
+      </div>
+    </div>
+    <div class="closet-more">${extras()}</div>`;
+  $('rack').scrollLeft = at;
+  if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
+}
+
+function jumpTo(cat) {
+  const group = $('cat-' + cat);
+  if (state.settings.closet === 'grid') return group.scrollIntoView({ behavior: calm() });
+  const rack = $('rack');
+  rack.scrollBy({ left: group.getBoundingClientRect().left - rack.getBoundingClientRect().left - 16, behavior: calm() });
 }
 
 // The optional extras on the Closet page: a running batch, the batch buttons
 // once a key is saved, or a short explanation when there is no key.
 function extras() {
   if (state.job) {
-    return `<div class="job" role="status"><span><b>${esc(state.job.label)}</b> ${Math.min(state.job.done + 1, state.job.total)} of ${state.job.total}</span><button class="btn small quiet" data-do="stopJob">${state.job.stop ? 'Stopping' : 'Stop'}</button></div>`;
+    return `<div class="job" role="status"><span><b>${esc(state.job.label)}</b> ${Math.min(state.job.done + 1, state.job.total)} of ${state.job.total}</span><button class="btn quiet" data-do="stopJob">${state.job.stop ? 'Stopping' : 'Stop'}</button></div>`;
   }
   const { claude, gemini, model } = state.keys;
   const tip = `<details class="tip">
@@ -206,15 +230,15 @@ function extras() {
           <li>Press <b>Add clean pictures</b> and pick them all. Rack matches each one to its piece and lets you check before anything changes.</li>
         </ol>
         <blockquote id="cleanPrompt">${esc(CLEAN_PROMPT)}</blockquote>
-        <div class="row"><button class="btn small quiet" data-do="copyPrompt">Copy prompt</button><button class="btn small" data-do="cleanFiles">Add clean pictures</button></div>
+        <div class="row"><button class="btn quiet" data-do="copyPrompt">Copy prompt</button><button class="btn" data-do="cleanFiles">Add clean pictures</button></div>
         <p class="small">Check each result against the real piece. These tools can shift a colour or invent a detail.${gemini ? '' : ` Prefer one tap? With your own Google Gemini key, Rack does this itself for about ${showCost(IMAGE_MODEL.perImage)} a picture. <button class="link" data-do="settings">Open settings</button>`}</p>
       </div>
     </details>`;
   if (!state.items.some((i) => i.img && !i.sample)) return claude || gemini ? '' : tip;
   const { toTag, toClean } = pending();
   const rows = [];
-  if (claude && toTag.length) rows.push(`<button class="btn small quiet" data-do="tagAll">Fill in details for ${plural(toTag.length, 'piece')} · about ${showCost(estimateTags(toTag.length, model))}</button>`);
-  if (gemini && toClean.length) rows.push(`<button class="btn small quiet" data-do="cleanAll">Make ${plural(toClean.length, 'clean picture')} · about ${showCost(estimateClean(toClean.length))}</button>`);
+  if (claude && toTag.length) rows.push(`<button class="btn quiet" data-do="tagAll">Fill in details for ${plural(toTag.length, 'piece')}, about ${showCost(estimateTags(toTag.length, model))}</button>`);
+  if (gemini && toClean.length) rows.push(`<button class="btn quiet" data-do="cleanAll">Make ${plural(toClean.length, 'clean picture')}, about ${showCost(estimateClean(toClean.length))}</button>`);
   return (rows.length ? `<div class="row extras">${rows.join('')}</div>` : '') + tip;
 }
 
@@ -232,29 +256,19 @@ function outfitFromIds(ids) {
   return o.top && o.bottom ? o : null;
 }
 
-function flatLay(o) {
-  return `<div class="lay${o.outer ? ' layered' : ''}">
-    <div class="lay-top">${o.outer ? `<img class="outer" src="${esc(pic(o.outer))}" alt="${esc(o.outer.name)}">` : ''}<img src="${esc(pic(o.top))}" alt="${esc(o.top.name)}"></div>
-    <div class="lay-bottom"><img src="${esc(pic(o.bottom))}" alt="${esc(o.bottom.name)}"></div>
-    ${o.shoes ? `<div class="lay-shoes"><img src="${esc(pic(o.shoes))}" alt="${esc(o.shoes.name)}"></div>` : ''}
-  </div>`;
-}
-
 function outfitCard(o, { saved } = {}) {
   const ids = outfitIds(o);
   const key = ids.join(',');
   const isSaved = state.outfits.some((s) => s.items.join(',') === key);
   const wornToday = state.wears.some((w) => w.date === today() && w.items.join(',') === key);
   return `<article class="outfit">
-    <div class="outfit-pic">${flatLay(o)}${ring(o.score)}</div>
-    <div class="outfit-body">
-      <h3>${esc(saved?.name || outfitTitle(o))}</h3>
-      <ul class="pieces">${[o.outer, o.top, o.bottom, o.shoes].filter(Boolean).map((p) => `<li><button class="chip${state.must.includes(p.id) ? ' on' : ''}" data-must="${esc(p.id)}" title="Build outfits around this piece">${swatch(p.hex)}${esc(p.name)}</button></li>`).join('')}</ul>
-      <ul class="why">${o.notes.slice(0, 4).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
-      <div class="row">
-        <button class="btn small${isSaved ? ' on' : ' quiet'}" data-save="${esc(key)}">${isSaved ? 'Saved' : 'Save'}</button>
-        <button class="btn small${wornToday ? ' on' : ' quiet'}" data-wear="${esc(key)}">${wornToday ? 'Worn today' : 'Wore this today'}</button>
-      </div>
+    <div class="outfit-pic paper">${lookPicture(o)}</div>
+    <h3>${esc(saved?.name || outfitTitle(o))}</h3>
+    <ul class="why"><li>Score ${Math.round(o.score)} out of 100</li>${o.notes.slice(0, 4).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+    <div class="choices" role="group" aria-label="Build looks around">${[o.outer, o.top, o.bottom, o.shoes].filter(Boolean).map((p) => `<button data-must="${esc(p.id)}" aria-pressed="${state.must.includes(p.id)}">${esc(p.name)}</button>`).join('')}</div>
+    <div class="row">
+      <button class="btn quiet" data-save="${esc(key)}" aria-pressed="${isSaved}">${isSaved ? 'Saved' : 'Save'}</button>
+      <button class="btn quiet" data-wear="${esc(key)}" aria-pressed="${wornToday}">${wornToday ? 'Worn today' : 'Wear today'}</button>
     </div>
   </article>`;
 }
@@ -275,59 +289,156 @@ function renderOutfits() {
     for (const id of w.items) if (recent[id] == null || days < recent[id]) recent[id] = days;
   }
   const ctx = { occasion, temp, must: state.must.map(byId).filter(Boolean) };
-  let cards;
+  let list;
   if (state.tab === 'saved') {
-    const list = state.outfits.map((s) => ({ s, o: outfitFromIds(s.items) })).filter((x) => x.o);
-    cards = list.length
-      ? list.map(({ s, o }) => outfitCard({ ...o, ...scoreOutfit(o, ctx) }, { saved: s })).join('')
-      : '<p class="muted">Nothing saved yet. Press Save on an outfit you like and it stays here.</p>';
+    list = state.outfits.map((s) => ({ s, o: outfitFromIds(s.items) })).filter((x) => x.o).map(({ s, o }) => ({ ...o, ...scoreOutfit(o, ctx), saved: s }));
   } else {
     const taste = new Set(matchBoard(liked(), state.items).flatMap((c) => c.pieces.map((p) => p.id)));
-    const list = suggest(state.items, ctx, { limit: 12, recent, taste });
-    cards = list.length ? list.map((o) => outfitCard(o)).join('') : '<p class="muted">Those pieces cannot be worn together. Clear one of them.</p>';
-  }
-  let picks = '';
-  if (state.tab !== 'saved' && state.ideas && state.ideas.occasion === occasion && state.ideas.temp === temp) {
-    const list = state.ideas.list.map((i) => ({ i, o: outfitFromIds(i.ids) })).filter((x) => x.o && ctx.must.every((m) => x.o[m.category] === m));
-    if (list.length) {
-      picks = `<div class="picks"><div class="row"><h2 tabindex="-1">Claude's picks</h2><button class="link" data-do="clearIdeas">Hide</button></div>
-        <div class="outfits">${list.map(({ i, o }) => { const s = scoreOutfit(o, ctx); return outfitCard({ ...o, ...s, notes: [i.reason, ...s.notes].filter(Boolean) }); }).join('')}</div>
-        <h2>Rack's ranking</h2></div>`;
+    list = suggest(state.items, ctx, { limit: 12, recent, taste });
+    if (state.ideas && state.ideas.occasion === occasion && state.ideas.temp === temp) {
+      const picks = state.ideas.list.map((i) => ({ i, o: outfitFromIds(i.ids) })).filter((x) => x.o && ctx.must.every((m) => x.o[m.category] === m))
+        .map(({ i, o }) => { const s = scoreOutfit(o, ctx); return { ...o, ...s, pick: true, notes: [i.reason, ...s.notes].filter(Boolean) }; });
+      list = [...picks, ...list];
     }
   }
+  looks = list;
+  // A different list starts at its first look. The same list keeps its place.
+  const key = list.map((o) => outfitIds(o).join()).join('|');
+  if (key !== looksKey) state.look = 0;
+  looksKey = key;
+
   const wearable = wearables().length;
-  const askBtn = state.keys.claude && state.tab !== 'saved'
-    ? `<button class="btn small quiet" data-do="ideas"${state.asking ? ' disabled' : ''}>${state.asking ? 'Asking Claude' : `Ask Claude for ideas · about ${showCost(estimateIdeas(wearable, state.keys.model))}`}</button>`
-    : '';
+  const focus = el.contains(document.activeElement) ? document.activeElement.id : '';
+  const saved = state.tab === 'saved';
   el.innerHTML = `
-    <div class="head">
-      <div><h1>What to wear</h1><p class="muted">Ranked for the occasion and the temperature. Tap a piece to build around it.</p></div>
-      <div class="seg" role="group" aria-label="Which outfits">
-        <button data-tab="suggested" aria-pressed="${state.tab === 'suggested'}">Suggested</button>
-        <button data-tab="saved" aria-pressed="${state.tab === 'saved'}">Saved${state.outfits.length ? ' ' + state.outfits.length : ''}</button>
+    <h1 class="unseen">Outfits</h1>
+    <div class="look-bar">
+      <details class="setting" id="lookSetting"${state.settingOpen ? ' open' : ''}>
+        <summary><span>${OCCASIONS[occasion].label}, <span id="tempNow">${showTemp(temp)}</span></span></summary>
+        <div class="setting-body">
+          <div class="choices" role="group" aria-label="Occasion">
+            ${Object.entries(OCCASIONS).map(([k, v]) => `<button id="occ-${k}" data-occasion="${k}" aria-pressed="${k === occasion}">${v.label}</button>`).join('')}
+          </div>
+          <label class="heat"><span>Temperature <span id="tempOut">${showTemp(temp)}</span></span>
+            <input type="range" id="temp" min="-5" max="38" step="1" value="${temp}" aria-label="Temperature">
+          </label>
+          <div class="asks">
+            <button id="unitBtn" data-do="unit">Use ${state.settings.unit === 'F' ? '°C' : '°F'}</button>
+            ${saved ? '' : '<button id="askFree" data-chat="outfits">Ask Claude for free</button>'}
+            ${state.keys.claude && !saved ? `<button id="askPaid" data-do="ideas"${state.asking ? ' disabled' : ''}>${state.asking ? 'Asking Claude' : `Ask Claude for ideas, about ${showCost(estimateIdeas(wearable, state.keys.model))}`}</button>` : ''}
+          </div>
+        </div>
+      </details>
+      <div class="which" role="group" aria-label="Which outfits">
+        <button id="tabSuggested" data-tab="suggested" aria-pressed="${!saved}">Suggested</button>
+        <button id="tabSaved" data-tab="saved" aria-pressed="${saved}">Saved${state.outfits.length ? ' ' + state.outfits.length : ''}</button>
       </div>
     </div>
-    <div class="controls">
-      <div class="chips" role="group" aria-label="Occasion">
-        ${Object.entries(OCCASIONS).map(([k, v]) => `<button class="chip${k === occasion ? ' on' : ''}" data-occasion="${k}">${v.label}</button>`).join('')}
-      </div>
-      <label class="temp"><span>Temperature <b id="tempOut">${showTemp(temp)}</b></span>
-        <input type="range" id="temp" min="-5" max="38" step="1" value="${temp}" aria-label="Temperature">
-      </label>
-      <button class="link" data-do="unit">Use ${state.settings.unit === 'F' ? '°C' : '°F'}</button>
-      ${state.tab !== 'saved' ? '<button class="btn small quiet" data-chat="outfits">Ask Claude for free</button>' : ''}
-      ${askBtn}
-    </div>
-    ${state.must.length ? `<p class="around">Building around ${state.must.map(byId).filter(Boolean).map((i) => `<b>${esc(i.name)}</b>`).join(' and ')}. <button class="link" data-do="clearMust">Clear</button></p>` : ''}
-    ${picks}
-    <div class="outfits">${cards}</div>`;
+    ${state.must.length ? `<p class="look-note">Built around ${state.must.map(byId).filter(Boolean).map((i) => esc(i.name)).join(' and ')} <button data-do="clearMust">Clear</button></p>` : ''}
+    ${list.length ? '<div class="stage" id="stage"></div><div class="look-text" id="lookText"></div>'
+      : `<p class="look-none">${saved ? 'Nothing saved yet. Press Save on a look and it stays here.' : 'Those pieces cannot be worn together. Clear one of them.'}</p>`}`;
+  if (list.length) showLook();
+  if (focus) $(focus)?.focus();
 }
+
+let looks = []; // what the Outfits page is leafing through
+let looksKey = '';
+
+function lookPicture(o) {
+  const one = (part) => {
+    const p = o[part];
+    return p ? `<img class="on-${part}${p.cut === false ? ' photo' : ''}" src="${esc(studioPic(p))}" alt="${esc(p.name)}" draggable="false">` : '';
+  };
+  const parts = [o.outer, o.top, o.bottom, o.shoes].filter(Boolean);
+  const type = o.bottom.type === 'shorts' ? ' short' : '';
+  return `<div class="look${o.outer ? ' layered' : ''}${type}${parts.some((p) => p.cut === false) ? ' plates' : ''}">${['bottom', 'top', 'outer', 'shoes'].map(one).join('')}</div>`;
+}
+
+// Puts a new picture on a stage. With `fade` the old one fades out as it comes in.
+function setStage(stage, html, fade) {
+  const last = stage.lastElementChild;
+  if (fade && last && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    for (const gone of stage.querySelectorAll('.leaving')) gone.remove();
+    last.classList.add('leaving');
+    last.setAttribute('aria-hidden', 'true');
+    last.addEventListener('animationend', () => last.remove());
+  } else stage.textContent = '';
+  stage.insertAdjacentHTML('beforeend', html);
+  if (fade) stage.lastElementChild.classList.add('arriving');
+}
+
+// Draws the current look. `by` moves to another one first.
+function showLook(by = 0) {
+  if (!$('stage')) return;
+  state.look = stepLook(state.look, looks.length, by);
+  const o = looks[state.look];
+  setStage($('stage'), lookPicture(o), by);
+
+  const parts = [o.outer, o.top, o.bottom, o.shoes].filter(Boolean);
+  const key = outfitIds(o).join(',');
+  const isSaved = state.outfits.some((s) => s.items.join(',') === key);
+  const worn = state.wears.some((w) => w.date === today() && w.items.join(',') === key);
+  const names = parts.map((p, n) => (n ? p.name[0].toLowerCase() + p.name.slice(1) : p.name)).join(', ');
+  const focus = $('lookText').contains(document.activeElement) ? document.activeElement.id : '';
+  $('lookText').className = 'look-text' + (o.pick ? ' picks' : '');
+  $('lookText').innerHTML = `
+    <div class="look-name">
+      <h2 tabindex="-1">Look ${String(state.look + 1).padStart(2, '0')}</h2>
+      <p>${esc(names)}</p>
+      ${o.pick ? '<p>Claude\'s pick <button data-do="clearIdeas">Hide Claude\'s picks</button></p>' : ''}
+    </div>
+    <div class="look-acts">
+      <button id="lookBack" data-look="-1" aria-label="Previous look">${ARROWS.back}</button>
+      <button id="lookNext" data-look="1" aria-label="Next look">${ARROWS.next}</button>
+      <button id="lookSave" data-save="${esc(key)}" aria-pressed="${isSaved}">${isSaved ? 'Saved' : 'Save'}</button>
+      <button id="lookWear" class="main" data-wear="${esc(key)}" aria-pressed="${worn}">${worn ? 'Worn today' : 'Wear today'}</button>
+    </div>
+    <details class="look-more" id="lookMore"${state.moreOpen ? ' open' : ''}>
+      <summary>Details</summary>
+      <div class="more-body">
+        <p>Score ${Math.round(o.score)} out of 100</p>
+        <ul class="why">${o.notes.slice(0, 5).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+        <p>Build looks around</p>
+        <div class="choices">${parts.map((p) => `<button id="must-${esc(p.id)}" data-must="${esc(p.id)}" aria-pressed="${state.must.includes(p.id)}">${esc(p.name)}</button>`).join('')}</div>
+      </div>
+    </details>`;
+  if (focus) $(focus)?.focus();
+}
+
+// Leafing by keyboard and by swipe, through looks or through missing pieces.
+// The arrow buttons do the same job.
+function leaf(by) {
+  if (!$('view-outfits').hidden && looks.length > 1) showLook(by);
+  else if (!$('view-gaps').hidden && missing.length > 1) showGap(by);
+  else return false;
+  return true;
+}
+document.addEventListener('keydown', (e) => {
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!by || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (document.querySelector('dialog[open]') || e.target.closest?.('input, select, textarea')) return;
+  if (leaf(by)) e.preventDefault();
+});
+let swipe = null;
+document.addEventListener('pointerdown', (e) => { swipe = e.isPrimary && e.target.closest?.('.stage') ? { x: e.clientX, y: e.clientY } : null; });
+document.addEventListener('pointercancel', () => { swipe = null; });
+document.addEventListener('pointerup', (e) => {
+  if (!swipe) return;
+  const x = e.clientX - swipe.x;
+  const y = e.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(x) > 40 && Math.abs(x) > Math.abs(y) * 1.5) leaf(x < 0 ? 1 : -1);
+});
+document.addEventListener('toggle', (e) => {
+  if (e.target.id === 'lookMore') state.moreOpen = e.target.open;
+  if (e.target.id === 'lookSetting') state.settingOpen = e.target.open;
+}, true);
 
 // ---------- insights ----------
 
-function bar(label, value, max, note = '') {
+function bar(label, value, max) {
   const pct = max ? Math.max(value ? 3 : 0, Math.round((value / max) * 100)) : 0;
-  return `<div class="bar-row"><span>${esc(label)}</span><span class="track"><i style="width:${pct}%"></i></span><b>${esc(note || value)}</b></div>`;
+  return `<div class="bar-row${value && value === max ? ' top' : ''}"><span>${esc(label)}</span><span class="track"><i style="width:${pct}%"></i></span><b>${value}</b></div>`;
 }
 
 function pieceRow(item, note) {
@@ -434,9 +545,9 @@ function boardCard(result) {
   const pictures = liked();
   const { boards } = state.inspo;
   const link = !API_URL ? '' : `<form id="boardForm" class="board-form"><label for="boardLink">Link to a public Pinterest board or profile</label>
-    <div class="row"><input id="boardLink" inputmode="url" autocomplete="off" spellcheck="false" placeholder="pinterest.com/you/outfits"><button class="btn small"${state.boardBusy ? ' disabled' : ''}>${state.boardBusy ? 'Reading pins' : 'Add board'}</button></div></form>
+    <div class="row"><input id="boardLink" inputmode="url" autocomplete="off" spellcheck="false" placeholder="pinterest.com/you/outfits"><button class="btn"${state.boardBusy ? ' disabled' : ''}>${state.boardBusy ? 'Reading pins' : 'Add board'}</button></div></form>
     ${boards.length ? `<ul class="rows">${boards.map((b) => `<li class="row"><b>${esc(b.title)}</b> <span class="muted">${plural(b.pictures.length, 'newest pin')}</span> <button class="link" data-board="${esc(b.path)}" aria-label="Remove ${esc(b.title)}">Remove</button></li>`).join('')}</ul>` : ''}`;
-  const add = `<button class="btn small quiet" data-do="inspoFiles">Add screenshots</button>`;
+  const add = `<button class="btn quiet" data-do="inspoFiles">Add screenshots</button>`;
   if (!pictures.length) {
     return `<section class="card wide"><h2>Styles you like</h2>
       <p class="muted">Rack learns your colours from pictures you like, compares them with your wardrobe and ranks outfits towards them.</p>
@@ -450,9 +561,9 @@ function boardCard(result) {
     <div class="palette">${b.colours.map((c) => `<i style="flex:${c.share * 100};background:${esc(c.hex)}" title="${esc(c.name)}"></i>`).join('')}</div>
     <ul class="legend">${b.colours.map((c) => `<li>${swatch(c.hex)}${esc(c.name)} <span class="muted">${c.pieces.length ? plural(c.pieces.length, 'piece') : 'none yet'}</span></li>`).join('')}</ul>
     <p>From ${plural(pictures.length, 'picture')}: ${Math.round(b.neutral * 100)}% neutral, and you own something in colours that make up ${Math.round(b.covered * 100)}% of the palette.</p>
-    ${b.owned.length ? `<h3>Yours that fit</h3><ul class="pieces">${b.owned.slice(0, 8).map((i) => `<li><button class="chip" data-edit="${esc(i.id)}">${swatch(i.hex)}${esc(i.name)}</button></li>`).join('')}</ul>` : ''}
+    ${b.owned.length ? `<h3>Yours that fit</h3><ul class="choices">${b.owned.slice(0, 8).map((i) => `<li><button data-edit="${esc(i.id)}">${swatch(i.hex)}${esc(i.name)}</button></li>`).join('')}</ul>` : ''}
     ${b.missing.length ? `<h3>Colours you do not have</h3><ul class="why">${b.missing.map((m) => `<li>${esc(m.piece.name)}: ${m.gain ? `would add ${plural(m.gain, 'look')}` : 'adds no looks yet, by Rack\'s count'}. <a class="link" href="${esc(shop(m.piece.name))}" target="_blank" rel="noopener">Search for one</a></li>`).join('')}</ul>` : ''}
-    <div class="row">${add}${canAsk() ? '<button class="btn small quiet" data-chat="style">Ask Claude about this style for free</button>' : ''}${canAsk() && state.keys.claude && boards.length ? `<button class="btn small quiet" data-do="askStyle"${state.asking ? ' disabled' : ''}>${state.asking ? 'Claude is looking' : `Let Claude look at my pins · about ${showCost(estimateStyle(wearables().length, PINS_ASKED, state.keys.model))}`}</button>` : ''}<button class="link" data-do="inspoClear">Clear</button></div>
+    <div class="row">${add}${canAsk() ? '<button class="btn quiet" data-chat="style">Ask Claude about this style for free</button>' : ''}${canAsk() && state.keys.claude && boards.length ? `<button class="btn quiet" data-do="askStyle"${state.asking ? ' disabled' : ''}>${state.asking ? 'Claude is looking' : `Let Claude look at my pins, about ${showCost(estimateStyle(wearables().length, PINS_ASKED, state.keys.model))}`}</button>` : ''}<button class="link" data-do="inspoClear">Clear</button></div>
     <p class="small">Rack reads every colour in a picture, walls and skin included, so close pictures of clothes work best. Claude looks at the clothes themselves.</p></section>`;
 }
 
@@ -528,13 +639,13 @@ function renderInsights() {
         <div class="palette">${st.palette.map((p) => `<i style="flex:${p.count};background:${esc(mid(p.hexes))}" title="${esc(p.name)}: ${p.count}"></i>`).join('')}</div>
         <ul class="legend">${st.palette.map((p) => `<li>${swatch(mid(p.hexes))}${esc(p.name)} <span class="muted">${Math.round((p.count / paletteTotal) * 100)}%</span></li>`).join('')}</ul>
       </section>
-      <section class="card">
+      <section class="card main">
         <h2>Looks by situation</h2>
         ${SCENARIOS.map((s) => bar(s.label[0].toUpperCase() + s.label.slice(1), result.looks[s.id].size, maxLooks)).join('')}
       </section>
-      <section class="card">
+      <section class="card side">
         <h2>How dressy it is</h2>
-        ${[1, 2, 3, 4, 5].map((f) => bar(FORMALITY[f], st.formality[f], Math.max(...st.formality))).join('')}
+        <ul class="tally">${[1, 2, 3, 4, 5].map((f) => `<li${st.formality[f] ? '' : ' class="none"'}><span>${esc(FORMALITY[f])}</span><span>${plural(st.formality[f] || 0, 'piece')}</span></li>`).join('')}</ul>
       </section>
       <section class="card">
         <h2>Doing the most work</h2>
@@ -563,29 +674,39 @@ const canAsk = () => ['top', 'bottom'].every((c) => wearables().some((i) => i.ca
 const staleNote = (kind, code) => (code === question(kind).code ? '' : '<p class="muted">Your wardrobe has changed since Claude said this. Ask again for a fresh view.</p>');
 
 // Pieces Claude suggested. The gain is Rack's own count, not Claude's.
-function missingCards(missing, result) {
-  const wearable = state.items.filter((i) => !i.away);
-  return !missing.length ? '' : `<div class="gaps">${missing.map(({ piece, pairs, reason }) => {
+function missingCards(pieces, result) {
+  const wearable = wearables();
+  return !pieces.length ? '' : `<ul class="gaps">${pieces.map(({ piece, pairs, reason }) => {
     const { gain } = gainFrom(piece, wearable, result);
     const goes = pairs.map(byId).filter(Boolean).map((i) => i.name);
-    return `<article class="gap">${tile(piece)}<div>
+    return `<li class="gap">${tile(piece)}<div>
         <h3>${esc(piece.name)}</h3>
-        <p class="${gain ? 'gain' : 'small'}">${gain ? `+${plural(gain, 'look')}` : 'No new looks by Rack\'s count'}</p>
-        <p class="muted">${esc(reason)}</p>
-        ${goes.length ? `<p class="small">Goes with ${esc(goes.join(', '))}</p>` : ''}
+        <p>${gain ? `Adds ${plural(gain, 'new look')}` : 'No new looks by Rack\'s count'}</p>
+        <p class="muted">${esc(reason)}${goes.length ? ` Goes with ${esc(goes.join(', '))}.` : ''}</p>
         <a class="link" href="${esc(shop(piece.name))}" target="_blank" rel="noopener">Search for one</a>
-      </div></article>`;
-  }).join('')}</div>`;
+      </div></li>`;
+  }).join('')}</ul>`;
 }
 
-function adviceBlock(result) {
-  if (!state.advice) return '';
-  const { insights, missing, code } = state.advice;
-  return `<div class="picks"><div class="row"><h2 tabindex="-1">Claude's view</h2><button class="link" data-do="clearAdvice">Hide</button></div>
-    ${staleNote('missing', code)}
-    ${insights.length ? `<ul class="notes">${insights.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
-    ${missingCards(missing, result)}
-    <h2>Rack's count</h2></div>`;
+let missing = []; // what the Gaps page is leafing through
+let missingKey = '';
+
+// Everything worth buying, one entry each: Claude's ideas first, then the pieces
+// that add the most looks, then what a whole situation still needs.
+function missingList(a) {
+  const wearable = wearables();
+  const list = (state.advice?.missing || []).map(({ piece, pairs, reason }) => {
+    const goes = pairs.map(byId).filter(Boolean).map((i) => i.name);
+    return { piece, gain: gainFrom(piece, wearable, a.result).gain, pick: true, notes: [reason, goes.length && `Goes with ${goes.join(', ')}.`] };
+  });
+  for (const g of a.gaps) list.push({ piece: g.staple, gain: g.gain, notes: [g.where.slice(0, 3).map((w) => `${w.added} for ${w.scenario.label}`).join(', ')] });
+  for (const k of a.kits) {
+    for (const piece of k.kit) {
+      const rest = k.kit.filter((p) => p !== piece).map((p) => p.name);
+      list.push({ piece, gain: 0, title: `For ${k.scenario.label}`, notes: [`Nothing you own works for this yet. ${rest.length ? `Together with ${rest.join(' and ')}, this ${k.reaches ? 'gets you there' : 'gets you closest'}.` : `This ${k.reaches ? 'gets you there' : 'gets you closest'}.`}`] });
+    }
+  }
+  return list;
 }
 
 function renderGaps() {
@@ -593,35 +714,53 @@ function renderGaps() {
   const tops = state.items.filter((i) => i.category === 'top').length;
   const bottoms = state.items.filter((i) => i.category === 'bottom').length;
   if (!tops || !bottoms) {
-    el.innerHTML = `<div class="empty"><h1>Gaps</h1><p>Once you have at least one top and one bottom, this page works out which missing piece would add the most outfits.</p><div class="row"><a class="btn" href="#closet">Open Closet</a></div></div>`;
+    missing = [];
+    el.innerHTML = `<div class="empty"><h1>The missing piece</h1><p>Once you have at least one top and one bottom, this page works out which missing piece would add the most outfits.</p><div class="row"><a class="btn" href="#closet">Open Closet</a></div></div>`;
     return;
   }
   const a = analysis();
   a.gaps ??= findGaps(state.items, a.result);
   a.kits ??= SCENARIOS.filter((s) => a.result.looks[s.id].size === 0).map((s) => starterKit(state.items, s)).filter((k) => k.kit.length);
+  missing = missingList(a);
+  const key = missing.map((m) => m.piece.name + m.gain).join('|');
+  if (key !== missingKey) state.gap = 0;
+  missingKey = key;
   const notes = observations(state.items, a.result);
+  const { advice } = state;
 
   el.innerHTML = `
-    <div class="head"><div><h1>What is missing</h1><p class="muted">Each idea was tested by adding it to your wardrobe and counting the good looks that appear. You have ${a.result.total} now.</p></div>
-      ${canAsk() ? '<button class="btn small quiet" data-chat="missing">Ask Claude for free</button>' : ''}</div>
-    ${adviceBlock(a.result)}
-    ${notes.length ? `<ul class="notes">${notes.map((n) => `<li class="${n.kind}">${esc(n.text)}</li>`).join('')}</ul>` : ''}
-    ${a.gaps.length ? `<h2 class="section">Would add the most</h2>
-    <div class="gaps">${a.gaps.map((g, n) => `
-      <article class="gap">
-        <span class="rank">${n + 1}</span>
-        ${tile(g.staple)}
-        <div>
-          <h3>${esc(g.staple.name)}</h3>
-          <p class="gain">+${plural(g.gain, 'look')}</p>
-          <p class="muted">${esc(g.where.slice(0, 3).map((w) => `${w.added} for ${w.scenario.label}`).join(', '))}</p>
-          <a class="link" href="${esc(shop(g.staple.name))}" target="_blank" rel="noopener">Search for one</a>
-        </div>
-      </article>`).join('')}</div>` : '<p class="muted">No single common piece would add a good look right now. Your basics are covered.</p>'}
-    ${a.kits.map((k) => `
-      <h2 class="section">To dress for ${esc(k.scenario.label)}</h2>
-      <p class="muted">Nothing you own works for this yet. ${k.reaches ? 'The shortest route there:' : 'These get you closest:'}</p>
-      <div class="gaps">${k.kit.map((s) => `<article class="gap">${tile(s)}<div><h3>${esc(s.name)}</h3><a class="link" href="${esc(shop(s.name))}" target="_blank" rel="noopener">Search for one</a></div></article>`).join('')}</div>`).join('')}`;
+    <div class="look-bar">
+      <h1>The missing piece</h1>
+      ${canAsk() ? '<button data-chat="missing">Ask Claude for free</button>' : ''}
+    </div>
+    ${missing.length ? '<div class="look-stand"><div class="stage" id="gapStage"></div><div class="look-text" id="gapText"></div></div>' : '<p class="look-none">No single common piece would add a good look right now. Your basics are covered.</p>'}
+    <div class="asides">
+      ${advice ? `<section${advice.missing.length ? '' : ' class="picks"'}><h2 tabindex="-1">Claude's view</h2>${staleNote('missing', advice.code)}${advice.insights.length ? `<ul class="notes">${advice.insights.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}<button class="btn quiet" data-do="clearAdvice">Hide Claude's view</button></section>` : ''}
+      <section><h2>Your wardrobe now</h2><ul class="notes">${notes.map((n) => `<li>${esc(n.text)}</li>`).join('')}<li>You have ${plural(a.result.total, 'good look')}. Each piece here was tested by adding it and counting the new ones.</li></ul></section>
+    </div>`;
+  if (missing.length) showGap();
+}
+
+function showGap(by = 0) {
+  state.gap = stepLook(state.gap, missing.length, by);
+  const { piece, gain, title, notes, pick } = missing[state.gap];
+  setStage($('gapStage'), `<div class="look solo"><img class="is-${esc(piece.category)}${piece.type === 'shorts' ? ' short' : ''}" src="${esc(pic(piece))}" alt="${esc(piece.name)}" draggable="false"></div>`, by);
+  const text = $('gapText');
+  const focus = text.contains(document.activeElement) ? document.activeElement.id : '';
+  text.className = 'look-text' + (pick ? ' picks' : '');
+  text.innerHTML = `
+    <div class="look-name">
+      <h2 tabindex="-1">${esc(title || (gain ? plural(gain, 'new look') : 'No new looks'))}</h2>
+      <p class="piece-name">${esc(piece.name)}</p>
+      ${pick ? `<p>Claude's idea${gain ? ', counted by Rack' : '. By Rack\'s count it adds none yet'}</p>` : ''}
+      ${notes.filter(Boolean).map((n) => `<p>${esc(n)}</p>`).join('')}
+    </div>
+    <div class="look-acts">
+      <button id="gapBack" data-gap="-1" aria-label="Previous piece"${missing.length > 1 ? '' : ' disabled'}>${ARROWS.back}</button>
+      <button id="gapNext" data-gap="1" aria-label="Next piece"${missing.length > 1 ? '' : ' disabled'}>${ARROWS.next}</button>
+      <a class="main" id="gapShop" href="${esc(shop(piece.name))}" target="_blank" rel="noopener">Search for one</a>
+    </div>`;
+  if (focus) $(focus)?.focus();
 }
 
 // ---------- editor ----------
@@ -647,9 +786,9 @@ function openEditor(item) {
   $('picReplace').textContent = item.img ? 'Replace picture' : 'Add a picture';
   $('picRevert').hidden = !item.original;
   $('picClean').hidden = !(state.keys.gemini && item.img);
-  $('picClean').textContent = `${item.cleaned ? 'Redo clean picture' : 'Clean picture'} · about ${showCost(IMAGE_MODEL.perImage)}`;
+  $('picClean').textContent = `${item.cleaned ? 'Redo clean picture' : 'Clean picture'}, about ${showCost(IMAGE_MODEL.perImage)}`;
   $('picTag').hidden = !(state.keys.claude && item.img);
-  $('picTag').textContent = `Fill in with Claude · about ${showCost(estimateTags(1, state.keys.model))}`;
+  $('picTag').textContent = `Fill in with Claude, about ${showCost(estimateTags(1, state.keys.model))}`;
   $('picClean').disabled = $('picTag').disabled = false;
   $('editorMsg').hidden = true;
   $('f-swatches').innerHTML = (item.colours || []).length > 1
@@ -1026,6 +1165,7 @@ function route() {
   const name = location.hash.slice(1);
   const view = VIEWS.includes(name) ? name : 'closet';
   for (const v of VIEWS) $('view-' + v).hidden = v !== view;
+  document.body.dataset.view = view;
   for (const a of document.querySelectorAll('.bar nav a')) {
     if (a.getAttribute('href') === '#' + view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
@@ -1060,6 +1200,11 @@ document.addEventListener('click', async (e) => {
   else if (d.do === 'clearMust') { state.must = []; renderOutfits(); }
   else if (d.edit) { const it = byId(d.edit); if (it) openEditor(it); }
   else if (d.occasion) { state.settings.occasion = d.occasion; saveSettings(); renderOutfits(); }
+  else if (d.look) showLook(+d.look);
+  else if (d.gap) showGap(+d.gap);
+  else if (d.closet) { state.settings.closet = d.closet; saveSettings(); renderCloset(); }
+  else if (d.rail) $('rack').scrollBy({ left: d.rail * $('rack').clientWidth * 0.8, behavior: calm() });
+  else if (d.jump) jumpTo(d.jump);
   else if (d.tab) { state.tab = d.tab; renderOutfits(); }
   else if (d.must) {
     const it = byId(d.must);
@@ -1105,7 +1250,7 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   if (e.target.id === 'temp') {
     state.settings.temp = +e.target.value;
-    $('tempOut').textContent = showTemp(state.settings.temp);
+    $('tempOut').textContent = $('tempNow').textContent = showTemp(state.settings.temp);
   }
 });
 document.addEventListener('change', (e) => {
@@ -1299,7 +1444,7 @@ async function googleButton() {
     $('accountText').textContent = 'Google sign-in could not be loaded. Check your connection, or a content blocker.';
     return;
   }
-  if (!$('google').childElementCount) google.accounts.id.renderButton($('google'), { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', locale: 'en' });
+  if (!$('google').childElementCount) google.accounts.id.renderButton($('google'), { theme: 'outline', size: 'large', shape: 'rectangular', text: 'continue_with', locale: 'en' });
 }
 
 async function signedIn({ credential }) {

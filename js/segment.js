@@ -2,7 +2,7 @@
 //
 // The photos this is built for are one piece of clothing laid on a floor, a bed
 // or a door: a fairly even background that touches the border of the frame.
-// So: learn the background colour from the border, then grow the background
+// So: learn how the background looks from the border, then grow the background
 // inwards from the border, stopping where the colour moves away from it.
 // What is left is the garment. Works on plain {data, width, height} objects so
 // it can be tested in Node without a canvas.
@@ -31,37 +31,140 @@ const median = (arr) => {
   return s[s.length >> 1];
 };
 
+// Solves a small set of linear equations (Gauss with pivoting). null if it cannot.
+function solve(A, b) {
+  const n = b.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let best = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[best][c])) best = r;
+    if (Math.abs(M[best][c]) < 1e-9) return null;
+    [M[c], M[best]] = [M[best], M[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / M[c][c];
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((row, i) => row[n] / row[i]);
+}
+
+// Walls and floors are lit unevenly, so the background is not one colour but a
+// smooth sheet of it. Fits that sheet to the border, leaving out what does not
+// belong to it (a sleeve or a shadow that reaches the edge of the frame).
+function backgroundSheet(lab, border, w, h) {
+  const terms = (p) => {
+    const x = ((p % w) / w) * 2 - 1, y = (Math.floor(p / w) / h) * 2 - 1;
+    return [1, x, y, x * x, y * y, x * y];
+  };
+  const flat = [0, 1, 2].map((k) => [median(border.map((p) => lab[p * 3 + k])), 0, 0, 0, 0, 0]);
+  const gap = (sheet, p) => {
+    const t = terms(p);
+    let sum = 0;
+    for (let k = 0; k < 3; k++) {
+      let v = lab[p * 3 + k];
+      for (let i = 0; i < 6; i++) v -= sheet[k][i] * t[i];
+      sum += v * v;
+    }
+    return Math.sqrt(sum);
+  };
+  let sheet = flat;
+  for (let round = 0; round < 4; round++) {
+    const gaps = border.map((p) => gap(sheet, p));
+    const limit = Math.max(0.02, median(gaps) * 2.5);
+    const good = border.filter((_, i) => gaps[i] <= limit);
+    const A = Array.from({ length: 6 }, () => new Array(6).fill(0));
+    const b = [0, 1, 2].map(() => new Array(6).fill(0));
+    for (const p of good) {
+      const t = terms(p);
+      for (let i = 0; i < 6; i++) {
+        for (let j = 0; j < 6; j++) A[i][j] += t[i] * t[j];
+        for (let k = 0; k < 3; k++) b[k][i] += t[i] * lab[p * 3 + k];
+      }
+    }
+    for (let i = 0; i < 6; i++) A[i][i] += good.length * 1e-4; // stays calm when the border says little
+    const next = b.map((side) => solve(A, side));
+    if (next.some((x) => !x)) break;
+    sheet = next;
+  }
+  return (p) => gap(sheet, p);
+}
+
+// How much of the outline is solid: near 1 for a garment, lower for one the
+// background has eaten into. Compares it with itself after closing narrow bays.
+export function solidity(mask, w, h, r = Math.max(3, Math.round(Math.min(w, h) * 0.03))) {
+  const W = w + 2 * r, H = h + 2 * r;
+  let grid = new Uint8Array(W * H);
+  let area = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x]) { grid[(y + r) * W + x + r] = 1; area++; }
+  // A square brush: once along rows, once along columns, first growing, then shrinking.
+  const brush = (from, want, stepX, stepY) => {
+    const out = new Uint8Array(W * H).fill(1 - want);
+    const long = stepX ? W : H, rows = stepX ? H : W;
+    for (let a = 0; a < rows; a++) {
+      let last = -Infinity;
+      const at = (i) => (stepX ? a * W + i : i * W + a);
+      for (let i = 0; i < long; i++) { if (from[at(i)] === want) last = i; if (i - last <= r) out[at(i)] = want; }
+      last = Infinity;
+      for (let i = long - 1; i >= 0; i--) { if (from[at(i)] === want) last = i; if (last - i <= r) out[at(i)] = want; }
+    }
+    return out;
+  };
+  grid = brush(brush(grid, 1, 1, 0), 1, 0, 1);
+  grid = brush(brush(grid, 0, 1, 0), 0, 0, 1);
+  let closed = 0;
+  for (const v of grid) closed += v;
+  return closed ? area / closed : 0;
+}
+
 // Returns { mask, ok, coverage }. mask[p] is 1 where the garment is.
 // ok is false when the photo does not fit the assumption (busy background,
-// garment filling the frame), and the caller should keep the photo as it is.
-export function removeBackground(img, { tolerance = 0.07, step = 0.022 } = {}) {
+// garment filling the frame, or one the background cannot be told from), and
+// the caller should keep the photo as it is.
+export function removeBackground(img) {
   const { width: w, height: h } = img;
   const n = w * h;
   const lab = labImage(img);
   const border = borderPixels(w, h);
-
-  const bg = [0, 1, 2].map((k) => median(border.map((p) => lab[p * 3 + k])));
-  const dist = (p) => Math.hypot(lab[p * 3] - bg[0], lab[p * 3 + 1] - bg[1], lab[p * 3 + 2] - bg[2]);
-
-  // A background with a soft shadow or a gradient is wider than one flat colour,
-  // so widen the tolerance to cover what the border itself shows.
-  const borderDist = border.map(dist);
+  const from = backgroundSheet(lab, border, w, h);
+  const dist = new Float32Array(n);
+  for (let p = 0; p < n; p++) dist[p] = from(p);
+  const borderDist = border.map((p) => dist[p]);
   const spread = median(borderDist);
-  const tol = Math.min(0.16, tolerance + spread * 2);
-  const agreeing = borderDist.filter((d) => d < tol).length / border.length;
-  if (agreeing < 0.7) return { mask: new Uint8Array(n).fill(1), ok: false, coverage: 1 };
+  const none = { mask: new Uint8Array(n).fill(1), ok: false, coverage: 1 };
+  if (spread > 0.035 || borderDist.filter((d) => d < Math.min(0.16, 0.07 + spread * 2)).length / border.length < 0.7) return none;
 
+  // A wide tolerance clears shadows but eats what is close to the wall in colour
+  // (a white sole on white). A narrow one keeps both. So try several, and take the
+  // widest that keeps at least four fifths of what the narrowest clean one finds.
+  // A ragged outline means the cut went wrong, and then the photo stays whole.
+  const cuts = [];
+  for (const width of [0.07, 0.05, 0.035, 0.025, 0.018]) {
+    const mask = keepMainBlobs(grow(lab, dist, border, w, h, Math.min(0.16, width + spread * 2)), w, h);
+    let kept = 0;
+    for (const v of mask) kept += v;
+    const coverage = kept / n;
+    if (coverage <= 0.04 || coverage >= 0.9) continue;
+    const solid = solidity(mask, w, h);
+    if (solid > 0.93) cuts.push({ mask, ok: true, coverage, solid });
+  }
+  const clean = cuts.filter((c) => c.solid > 0.97).at(-1);
+  return cuts.find((c) => c.coverage >= (clean?.coverage || 0) * 0.8) || none;
+}
+
+// Grows the background inwards from the border and returns what is left.
+function grow(lab, dist, border, w, h, tol) {
+  const n = w * h;
+  const step = Math.min(0.022, tol * 0.32);
   const isBg = new Uint8Array(n);
   const stack = [];
-  for (const p of border) if (!isBg[p] && dist(p) < tol) { isBg[p] = 1; stack.push(p); }
-
+  for (const p of border) if (!isBg[p] && dist[p] < tol) { isBg[p] = 1; stack.push(p); }
   while (stack.length) {
     const p = stack.pop();
     const x = p % w;
-    const nb = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w];
-    for (const q of nb) {
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
       if (q < 0 || q >= n || isBg[q]) continue;
-      const d = dist(q);
+      const d = dist[q];
       // Close to the background colour: always background. A bit further away:
       // only if it changes slowly from the pixel we came from, which lets a
       // shadow gradient through but stops at a real edge.
@@ -70,12 +173,7 @@ export function removeBackground(img, { tolerance = 0.07, step = 0.022 } = {}) {
       if (d < tol * 0.6 || (d < tol * 1.5 && jump < step)) { isBg[q] = 1; stack.push(q); }
     }
   }
-
-  const mask = new Uint8Array(n);
-  let kept = 0;
-  for (let p = 0; p < n; p++) if (!isBg[p]) { mask[p] = 1; kept++; }
-  const coverage = kept / n;
-  return { mask, ok: coverage > 0.04 && coverage < 0.9, coverage };
+  return isBg.map((v) => 1 - v);
 }
 
 // Drop specks that are not attached to the garment: keep the largest connected
