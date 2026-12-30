@@ -22,7 +22,7 @@ Each has a name (colour first, at most five words, no brand), a category and typ
 ${types}`;
 }
 
-function stylePrompt(items) {
+export function stylePrompt(items) {
   const types = STYLED.map((c) => `${c}: ${Object.keys(TYPES[c]).join(', ')}`).join('\n');
   return `I have attached pictures of outfits I like, from my Pinterest boards. Below is what I own. Tell me what style the pictures share and how to get it from my own wardrobe.
 
@@ -82,6 +82,8 @@ export function pickMissing(answer, items) {
   return { insights: list(answer?.insights).map((t) => line(t, 300)).filter(Boolean).slice(0, 4), missing: missing.slice(0, 4) };
 }
 
+export const pickStyle = (answer, items) => ({ ...pickMissing(answer, items), outfits: pickIdeas(answer, items) });
+
 // Finds the answer in a paste that may have words, braces or the question itself
 // around it. The last object that starts with a code wins.
 function findAnswer(text) {
@@ -109,8 +111,7 @@ export function readReply(kind, text, items, code, must = []) {
     if (!ideas.length) throw new Error(`None of those outfits can be made from your pieces${must.length ? ' and the ones you are building around' : ''}. Ask Claude to try again.`);
     return ideas;
   }
-  const advice = pickMissing(answer, items);
-  if (kind === 'style') advice.outfits = pickIdeas(answer, items);
+  const advice = kind === 'style' ? pickStyle(answer, items) : pickMissing(answer, items);
   if (!advice.insights.length && !advice.missing.length && !advice.outfits?.length) throw new Error('There was nothing Rack could use in that reply. Ask Claude to try again.');
   return advice;
 }

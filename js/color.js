@@ -94,10 +94,14 @@ const NAMES = [
   ['Burgundy', '#6a2230'], ['Pink', '#e3a6b4'], ['Purple', '#6c4a8a'], ['Lavender', '#b8a9d6'],
 ];
 
+// A name says more about hue than about lightness: a dusty brown is not "grey",
+// however close it is. So hue and chroma count for more here than in labDistance.
 export function colorName(hex) {
+  const lab = rgbToOklab(...hexToRgb(hex));
   let best = 'Grey', bestD = Infinity;
   for (const [name, ref] of NAMES) {
-    const d = labDistance(hex, ref);
+    const to = rgbToOklab(...hexToRgb(ref));
+    const d = Math.hypot(lab[0] - to[0], 2.5 * (lab[1] - to[1]), 2.5 * (lab[2] - to[2]));
     if (d < bestD) { bestD = d; best = name; }
   }
   return best;

@@ -1,5 +1,5 @@
-// Reads a style from pictures the owner likes, such as screenshots of a
-// Pinterest board, and compares its colours with the wardrobe. Only the colours
+// Reads a style from pictures the owner likes, from a public Pinterest board or
+// from screenshots, and compares its colours with the wardrobe. Only the colours
 // of each picture are kept, never the picture.
 
 import { labDistance, colorName, isNeutral } from './color.js';
@@ -21,14 +21,20 @@ export function boardColours(pictures) {
   return Object.values(by).filter((c) => c.share >= 0.04).sort((a, b) => b.share - a.share).slice(0, 8);
 }
 
+// The board's colours, each with the wearable pieces in that colour.
+export function matchBoard(pictures, items) {
+  const wearable = items.filter((i) => !i.away && i.category !== 'accessory');
+  return boardColours(pictures).map((c) => ({
+    ...c,
+    pieces: wearable.filter((i) => labDistance(i.hex, c.hex) < CLOSE || colorName(i.hex) === c.name),
+  }));
+}
+
 // What the wardrobe already has of those colours, and for up to three it lacks,
 // the garment in that colour that would add the most looks.
 export function compareBoard(pictures, items, result = survey(items)) {
   const wearable = items.filter((i) => !i.away && i.category !== 'accessory');
-  const colours = boardColours(pictures).map((c) => ({
-    ...c,
-    pieces: wearable.filter((i) => labDistance(i.hex, c.hex) < CLOSE || colorName(i.hex) === c.name),
-  }));
+  const colours = matchBoard(pictures, items);
   const owned = new Set(colours.flatMap((c) => c.pieces));
   const missing = colours.filter((c) => !c.pieces.length).slice(0, 3).map((c) => {
     const ideas = TRY.map(([category, type]) => {

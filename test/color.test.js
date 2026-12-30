@@ -42,3 +42,9 @@ test('distance is zero for the same colour and grows with difference', () => {
   assert.equal(labDistance('#336699', '#336699'), 0);
   assert.ok(labDistance('#336699', '#346799') < labDistance('#336699', '#993333'));
 });
+
+test('names follow the hue: brown and pink are not greys, and grey is not green', () => {
+  assert.equal(colorName('#9c9ea2'), 'Grey');
+  assert.match(colorName('#96785f'), /Tan|Brown/);
+  assert.equal(colorName('#e0bcc2'), 'Pink');
+});

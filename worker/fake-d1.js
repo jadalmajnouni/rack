@@ -30,6 +30,7 @@ export const fakeEnv = (extra = {}) => ({
   DB: fakeD1(),
   LIMIT: { limit: async () => ({ success: true }) },
   SIGN_IN_LIMIT: { limit: async () => ({ success: true }) },
+  PIN_LIMIT: { limit: async () => ({ success: true }) },
   GOOGLE_CLIENT_ID: 'client-1',
   ORIGINS: 'https://rack.test',
   ...extra,

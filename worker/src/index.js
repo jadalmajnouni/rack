@@ -7,8 +7,11 @@
 //   PUT    /records/KIND/ID      save one record (the body is the record)
 //   DELETE /records/KIND/ID      delete one record
 //   DELETE /account              delete the account and everything in it
+//   GET    /pins?board=LINK      the newest pins of a public Pinterest board (no account needed)
+//   GET    /pin?path=PATH        one of those pictures
 
 import { googleUser } from './google.js';
+import { readBoard, readPin } from './pins.js';
 
 const KINDS = ['items', 'outfits', 'wears'];
 const SESSION_DAYS = 90;
@@ -78,6 +81,17 @@ async function handle(request, env) {
   const path = url.pathname;
   const at = `${request.method} ${path}`;
   if (at === 'POST /session') return signIn(request, env);
+  if (at === 'GET /pins' || at === 'GET /pin') {
+    if (!env.ORIGINS.split(' ').includes(request.headers.get('origin'))) return fail(403, 'Not allowed.');
+    if (!(await env.PIN_LIMIT.limit({ key: request.headers.get('cf-connecting-ip') || 'local' })).success) return fail(429, 'Too many boards at once. Wait a minute.');
+    if (at === 'GET /pin') return (await readPin(url.searchParams.get('path'))) || fail(404, 'No such picture.');
+    let board;
+    try { board = await readBoard(url.searchParams.get('board')?.slice(0, 500)); } catch (e) {
+      console.error(e);
+      return fail(502, `Pinterest did not answer${e.status ? ` (${e.status})` : ''}. Try again later, or use screenshots.`);
+    }
+    return board ? reply(200, board) : fail(404, 'No public board was found there. Secret boards cannot be read, so use screenshots for those.');
+  }
 
   const token = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
   const hash = token && (await sha(token));

@@ -185,14 +185,17 @@ export function eachOutfit(items, { temp = 20, must = [] } = {}, visit) {
 
 // The best outfits for a context, most suitable first, without near-duplicates:
 // each top and bottom pair appears once, and no single top fills the list.
-// `recent` maps item id to days since it was last worn.
-export function suggest(items, ctx = {}, { limit = 12, recent = {} } = {}) {
+// `recent` maps item id to days since it was last worn. `taste` holds the ids of
+// pieces in the colours of pictures the owner likes, which move up a little.
+export function suggest(items, ctx = {}, { limit = 12, recent = {}, taste = new Set() } = {}) {
   const all = [];
   eachOutfit(items, ctx, (o) => {
     const r = scoreOutfit(o, ctx);
     let score = r.score;
     for (const id of outfitIds(o)) if (recent[id] != null && recent[id] <= 2) score -= 3;
-    all.push({ ...o, ...r, score });
+    const liked = [o.top, o.bottom, o.outer].filter((p) => p && taste.has(p.id)).length;
+    score = Math.min(100, score + 2 * liked);
+    all.push({ ...o, ...r, score, notes: liked >= 2 ? ['In the colours of the styles you like', ...r.notes] : r.notes });
   });
   all.sort((a, b) => b.score - a.score);
   const out = [], pairs = new Set(), perTop = {};

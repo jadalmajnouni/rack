@@ -204,6 +204,8 @@ input[type="color"] { width: 54px; height: 44px; padding: 3px; border: 1.5px sol
 dialog#data, dialog#confirm, dialog#elsewhere { width: min(460px, calc(100vw - 24px)); }
 dialog#chat { width: min(560px, calc(100vw - 24px)); }
 #chat .sheet { width: 100%; }
+.board-form { display: grid; gap: 6px; }
+.board-form input { flex: 1 1 220px; width: auto; }
 #google { color-scheme: light; } /* otherwise Google's button gets a white box in dark mode */
 dialog#settings { width: min(520px, calc(100vw - 24px)); }
 #settings .sheet { width: 100%; }

@@ -5,10 +5,11 @@ import { survey, stats, versatility, findGaps, gainFrom, observations, starterKi
 import { openStore, newId, validRecord } from './store.js';
 import { createSync } from './sync.js';
 import { API_URL, GOOGLE_CLIENT_ID } from './config.js';
-import { compareBoard } from './inspo.js';
+import { compareBoard, matchBoard } from './inspo.js';
+import { boardPath } from './pins.js';
 import { readPhoto, readColours, toJpeg } from './photo.js';
-import { CLAUDE_MODELS, DEFAULT_MODEL, IMAGE_MODEL, estimateTags, estimateIdeas, estimateClean, showCost, tagPhoto, outfitIdeas, cleanPicture } from './assist.js';
-import { chatQuestion, readReply } from './chat.js';
+import { CLAUDE_MODELS, DEFAULT_MODEL, IMAGE_MODEL, estimateTags, estimateIdeas, estimateStyle, estimateClean, showCost, tagPhoto, outfitIdeas, askStyle, cleanPicture } from './assist.js';
+import { chatQuestion, readReply, stylePrompt, pickStyle } from './chat.js';
 import { SAMPLE_ITEMS, sampleWears, artFor } from './sample.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,7 +34,7 @@ const state = {
   ideas: null, // outfits Claude suggested: { occasion, temp, list }
   advice: null, // what Claude said about the wardrobe: { insights, missing, code }
   style: null, // what Claude said about the owner's pictures: { insights, outfits, missing, code }
-  inspo: { id: 'inspo', pictures: [] }, // the colours of pictures the owner likes
+  inspo: { id: 'inspo', pictures: [], boards: [] }, // colours of pictures the owner likes; boards: { path, title, checked, pictures }
 };
 
 // The owner's account, if there is one. See sync.js.
@@ -281,7 +282,8 @@ function renderOutfits() {
       ? list.map(({ s, o }) => outfitCard({ ...o, ...scoreOutfit(o, ctx) }, { saved: s })).join('')
       : '<p class="muted">Nothing saved yet. Press Save on an outfit you like and it stays here.</p>';
   } else {
-    const list = suggest(state.items, ctx, { limit: 12, recent });
+    const taste = new Set(matchBoard(liked(), state.items).flatMap((c) => c.pieces.map((p) => p.id)));
+    const list = suggest(state.items, ctx, { limit: 12, recent, taste });
     cards = list.length ? list.map((o) => outfitCard(o)).join('') : '<p class="muted">Those pieces cannot be worn together. Clear one of them.</p>';
   }
   let picks = '';
@@ -332,24 +334,125 @@ function pieceRow(item, note) {
   return `<li><button class="piece-row" data-edit="${esc(item.id)}">${tile(item)}<span><b>${esc(item.name)}</b><span class="muted">${esc(note)}</span></span></button></li>`;
 }
 
+// ---------- styles the owner likes ----------
+
+const liked = () => [...state.inspo.pictures, ...state.inspo.boards.flatMap((b) => b.pictures)];
+const likedNames = () => matchBoard(liked(), []).slice(0, 5).map((c) => c.name.toLowerCase());
+
+async function pinService(path) {
+  let res;
+  try { res = await fetch(API_URL + path); } catch { throw new Error('Pinterest could not be reached. Check your connection.'); }
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Pinterest could not be read.');
+  return res;
+}
+const pinPicture = async (path) => (await pinService(`/pin?path=${encodeURIComponent(path)}`)).blob();
+
+// Runs `work` over a list a few at a time and drops what fails.
+async function someAtOnce(list, work) {
+  const out = [];
+  for (let i = 0; i < list.length; i += 5) out.push(...await Promise.all(list.slice(i, i + 5).map((x) => work(x).catch(() => null))));
+  return out.filter(Boolean);
+}
+
+// The colours of a board's newest pins. The pictures themselves are not kept.
+async function readBoard(link) {
+  const { board, title, pins } = await (await pinService(`/pins?board=${encodeURIComponent(link)}`)).json();
+  const pictures = (await someAtOnce(pins, async (p) => readColours(await pinPicture(p)))).filter((c) => c.length);
+  if (!pictures.length) throw new Error('That board has no pictures Rack can read.');
+  return { path: board, title, pictures, checked: Date.now() };
+}
+
+async function addBoard(link) {
+  if (state.boardBusy) return;
+  if (!boardPath(link)) return toast('Paste the link of a Pinterest board or profile, such as pinterest.com/name/board.');
+  state.boardBusy = true;
+  renderInsights();
+  try {
+    const b = await readBoard(link);
+    state.inspo.boards = [...state.inspo.boards.filter((x) => x.path !== b.path), b].slice(-5);
+    await save('settings', state.inspo);
+    toast(`${b.title}: ${plural(b.pictures.length, 'pin')} read.`);
+  } catch (e) { toast(e.message); }
+  state.boardBusy = false;
+  renderOutfits();
+  renderInsights();
+}
+
+// Looks for new pins when Rack opens, at most every six hours. If that fails,
+// the colours from last time stay.
+async function refreshBoards() {
+  if (!API_URL) return;
+  for (const old of state.inspo.boards.filter((b) => Date.now() - b.checked > 6 * 36e5)) {
+    try {
+      const b = await readBoard(`pinterest.com/${old.path}`);
+      if (!state.inspo.boards.includes(old)) continue; // removed meanwhile
+      state.inspo.boards = state.inspo.boards.map((x) => (x === old ? b : x));
+      await save('settings', state.inspo);
+      showStyle();
+    } catch { /* next time */ }
+  }
+}
+function showStyle() {
+  renderOutfits();
+  if (document.activeElement?.id !== 'boardLink') renderInsights();
+}
+
+const PINS_ASKED = 12;
+const base64 = async (blob) => {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(s);
+};
+
+// With the owner's own key, Claude looks at the newest pins without any copying.
+async function askAboutStyle() {
+  if (state.asking) return;
+  state.asking = true;
+  renderInsights();
+  try {
+    const items = wearables();
+    const { code } = question('style');
+    const each = Math.ceil(PINS_ASKED / state.inspo.boards.length);
+    const lists = await someAtOnce(state.inspo.boards, async (b) => (await (await pinService(`/pins?board=${encodeURIComponent(`pinterest.com/${b.path}`)}`)).json()).pins.slice(0, each));
+    const pictures = await someAtOnce(lists.flat().slice(0, PINS_ASKED), async (p) => { const blob = await pinPicture(p); return { type: blob.type, data: await base64(blob) }; });
+    if (!pictures.length) throw new Error('No pins could be read just now. Try again later.');
+    const { value, spent } = await askStyle(state.keys.claude, state.keys.model, stylePrompt(items), pictures);
+    await addSpent(spent);
+    state.style = { ...pickStyle(value, items), code };
+    toast(`Claude looked at ${plural(pictures.length, 'pin')}, about ${showCost(spent)}.`);
+  } catch (e) {
+    await addSpent(e.spent || 0);
+    toast(e.message || 'Something went wrong.');
+  }
+  state.asking = false;
+  render();
+}
+
 // Pictures the owner likes, compared with what they own.
 function boardCard(result) {
-  const { pictures } = state.inspo;
-  const add = `<button class="btn small${pictures.length ? ' quiet' : ''}" data-do="inspoFiles">${pictures.length ? 'Add more pictures' : 'Add pictures'}</button>`;
+  const pictures = liked();
+  const { boards } = state.inspo;
+  const link = !API_URL ? '' : `<form id="boardForm" class="board-form"><label for="boardLink">Link to a public Pinterest board or profile</label>
+    <div class="row"><input id="boardLink" inputmode="url" autocomplete="off" spellcheck="false" placeholder="pinterest.com/you/outfits"><button class="btn small"${state.boardBusy ? ' disabled' : ''}>${state.boardBusy ? 'Reading pins' : 'Add board'}</button></div></form>
+    ${boards.length ? `<ul class="rows">${boards.map((b) => `<li class="row"><b>${esc(b.title)}</b> <span class="muted">${plural(b.pictures.length, 'newest pin')}</span> <button class="link" data-board="${esc(b.path)}" aria-label="Remove ${esc(b.title)}">Remove</button></li>`).join('')}</ul>` : ''}`;
+  const add = `<button class="btn small quiet" data-do="inspoFiles">Add screenshots</button>`;
   if (!pictures.length) {
     return `<section class="card wide"><h2>Styles you like</h2>
-      <p class="muted">Add screenshots of a Pinterest board, or pictures saved from it. Rack compares their colours with your wardrobe.</p>
+      <p class="muted">Rack learns your colours from pictures you like, compares them with your wardrobe and ranks outfits towards them.</p>
+      ${link}
       <div class="row">${add}</div>
-      <p class="small">The pictures stay on this device. Rack keeps only their colours.</p></section>`;
+      <p class="small">Boards are checked for new pins when you open Rack. For a secret board, use screenshots. Rack keeps only the colours, never the pictures.</p></section>`;
   }
   const b = compareBoard(pictures, state.items, result);
   return `<section class="card wide"><h2>Styles you like</h2>
-    <div class="palette">${b.colours.map((c) => `<i style="flex:${c.share};background:${esc(c.hex)}" title="${esc(c.name)}"></i>`).join('')}</div>
+    ${link}
+    <div class="palette">${b.colours.map((c) => `<i style="flex:${c.share * 100};background:${esc(c.hex)}" title="${esc(c.name)}"></i>`).join('')}</div>
     <ul class="legend">${b.colours.map((c) => `<li>${swatch(c.hex)}${esc(c.name)} <span class="muted">${c.pieces.length ? plural(c.pieces.length, 'piece') : 'none yet'}</span></li>`).join('')}</ul>
     <p>From ${plural(pictures.length, 'picture')}: ${Math.round(b.neutral * 100)}% neutral, and you own something in colours that make up ${Math.round(b.covered * 100)}% of the palette.</p>
     ${b.owned.length ? `<h3>Yours that fit</h3><ul class="pieces">${b.owned.slice(0, 8).map((i) => `<li><button class="chip" data-edit="${esc(i.id)}">${swatch(i.hex)}${esc(i.name)}</button></li>`).join('')}</ul>` : ''}
     ${b.missing.length ? `<h3>Colours you do not have</h3><ul class="why">${b.missing.map((m) => `<li>${esc(m.piece.name)}: ${m.gain ? `would add ${plural(m.gain, 'look')}` : 'adds no looks yet, by Rack\'s count'}. <a class="link" href="${esc(shop(m.piece.name))}" target="_blank" rel="noopener">Search for one</a></li>`).join('')}</ul>` : ''}
-    <div class="row">${add}${canAsk() ? '<button class="btn small quiet" data-chat="style">Ask Claude about this style for free</button>' : ''}<button class="link" data-do="inspoClear">Clear</button></div>
+    <div class="row">${add}${canAsk() ? '<button class="btn small quiet" data-chat="style">Ask Claude about this style for free</button>' : ''}${canAsk() && state.keys.claude && boards.length ? `<button class="btn small quiet" data-do="askStyle"${state.asking ? ' disabled' : ''}>${state.asking ? 'Claude is looking' : `Let Claude look at my pins · about ${showCost(estimateStyle(wearables().length, PINS_ASKED, state.keys.model))}`}</button>` : ''}<button class="link" data-do="inspoClear">Clear</button></div>
     <p class="small">Rack reads every colour in a picture, walls and skin included, so close pictures of clothes work best. Claude looks at the clothes themselves.</p></section>`;
 }
 
@@ -377,11 +480,13 @@ async function addInspo(fileList) {
   if (!added) return toast('None of those files could be read as pictures.');
   state.inspo.pictures = state.inspo.pictures.slice(-60);
   await save('settings', state.inspo);
+  renderOutfits();
   renderInsights();
   toast(`${plural(added, 'picture')} read.`);
 }
 async function clearInspo() {
   state.inspo.pictures = [];
+  state.inspo.boards = [];
   state.style = null;
   await save('settings', state.inspo);
 }
@@ -713,7 +818,7 @@ function question(kind) {
   const outfits = kind === 'outfits';
   const items = outfits ? ideaItems() : wearables();
   const ctx = outfits
-    ? { occasion, temp, must: state.must.map(byId).filter(Boolean) }
+    ? { occasion, temp, must: state.must.map(byId).filter(Boolean), likes: likedNames() }
     : { looks: analysis().result.looks, away: state.items.filter((i) => i.away) };
   return { kind, items, ctx, ...chatQuestion(kind, items, ctx) };
 }
@@ -750,7 +855,7 @@ async function askIdeas() {
   state.asking = true;
   renderOutfits();
   try {
-    const { ideas, spent } = await outfitIdeas(state.keys.claude, state.keys.model, items, { occasion, temp, must });
+    const { ideas, spent } = await outfitIdeas(state.keys.claude, state.keys.model, items, { occasion, temp, must, likes: likedNames() });
     await addSpent(spent);
     state.ideas = { occasion, temp, list: ideas };
     toast(ideas.length ? `Claude picked ${plural(ideas.length, 'outfit')}, about ${showCost(spent)}.` : 'Claude did not find an outfit that fits the pieces.');
@@ -945,7 +1050,9 @@ document.addEventListener('click', async (e) => {
   else if (d.do === 'ideas') askIdeas();
   else if (d.chat) openChat(d.chat);
   else if (d.do === 'inspoFiles') $('inspoFiles').click();
-  else if (d.do === 'inspoClear') { await clearInspo(); renderInsights(); }
+  else if (d.do === 'inspoClear') { await clearInspo(); renderOutfits(); renderInsights(); }
+  else if (d.board) { state.inspo.boards = state.inspo.boards.filter((x) => x.path !== d.board); await save('settings', state.inspo); renderOutfits(); renderInsights(); }
+  else if (d.do === 'askStyle') askAboutStyle()
   else if (d.do === 'clearStyle') { state.style = null; renderInsights(); }
   else if (d.do === 'clearAdvice') { state.advice = null; renderGaps(); }
   else if (d.do === 'clearIdeas') { state.ideas = null; renderOutfits(); }
@@ -990,6 +1097,11 @@ document.addEventListener('click', async (e) => {
   } else if (d.hex) { $('f-hex').value = d.hex; previewEditor(); }
 });
 
+document.addEventListener('submit', (e) => {
+  if (e.target.id !== 'boardForm') return;
+  e.preventDefault();
+  addBoard($('boardLink').value);
+});
 document.addEventListener('input', (e) => {
   if (e.target.id === 'temp') {
     state.settings.temp = +e.target.value;
@@ -1293,5 +1405,6 @@ async function start() {
   render();
   startSync();
   renderAccount();
+  refreshBoards();
 }
 start();

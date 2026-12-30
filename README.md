@@ -12,7 +12,7 @@ No install and no account needed. Photos are stored in your browser and stay the
 
 - **Closet.** Add photos, one piece per photo. Each piece is cut out of its background, its colours are read, and it gets a first guess at what it is. You confirm or correct it with one tap.
 - **Outfits.** Pick the occasion and the temperature and get ranked outfits, each with the reasons behind its score. Tap a piece to build around it. Save the ones you like and log what you wore.
-- **Styles you like.** Add screenshots of a Pinterest board and Rack compares their colours with your wardrobe: what you own that fits, and which colours you lack. Claude can read the pictures too, for free (see below).
+- **Styles you like.** Paste the link of a public Pinterest board or profile, or add screenshots. Rack reads the colours, shows what you own that fits and which colours you lack, and ranks outfits towards them. Boards are checked for new pins when Rack opens. Claude can read the pictures too, for free (see below).
 - **Insights.** Your colour palette, how many good outfits you have for each kind of day, which pieces do the most work, which are hard to pair, and cost per wear.
 - **Gaps.** A ranked list of common pieces you do not own, each with the number of new outfits it would add. If you have nothing at all for some situation (business, say), it finds the shortest shopping list that gets you there.
 
@@ -42,7 +42,7 @@ Try it with the built-in sample wardrobe first: open the page and press **Try th
 git clone https://github.com/jadalmajnouni/rack.git
 cd rack
 npm start        # serves the folder at http://localhost:8000
-npm test         # 70 tests, Node 22.13 or newer, no dependencies
+npm test         # 77 tests, Node 22.13 or newer, no dependencies
 ```
 
 Any static file server works. The page uses ES modules, so it has to be served over http and not opened as a file.
@@ -59,6 +59,7 @@ The app is plain JavaScript with no dependencies and no build step. Only the opt
 | `js/insights.js` | Counts what the wardrobe can do and finds the gaps |
 | `js/chat.js` | Writes the question for a Claude chat and checks the pasted reply |
 | `js/inspo.js` | Compares the colours of pictures you like with the wardrobe |
+| `js/pins.js` | Understands Pinterest links |
 | `js/sync.js` | Keeps the browser and an account the same |
 | `worker/` | The account service: a Cloudflare Worker and a D1 database |
 | `js/assist.js` | The optional extras that use your own key |
@@ -110,6 +111,7 @@ To rank what is missing, the app takes a list of about thirty common pieces, dro
 
 ## Limitations
 
+- Pinterest boards are read through the public feed Pinterest publishes for each board: public boards only, the newest 25 pins, and Pinterest could switch it off. Colours are read from the whole picture, walls and skin included.
 - Background removal needs a plain surface in a different colour from the piece. A white shirt on a white sheet is kept as a whole photo. It has been tested on generated test images and synthetic arrays, not yet on a large set of real photos.
 - Tops, bottoms, outerwear and shoes only. Dresses and accessories are stored but not styled.
 - One colour per piece is used for scoring, so patterns are treated as their main colour.
@@ -118,7 +120,6 @@ To rank what is missing, the app takes a list of about thirty common pieces, dro
 
 ## Next
 
-- Connect to Pinterest directly, once Pinterest approves the app.
 - A "should I buy this?" check: photograph something in a shop and see what it adds before paying.
 - Shopping links for gaps from stores you choose.
 

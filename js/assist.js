@@ -20,6 +20,7 @@ export const IMAGE_MODEL = { id: 'gemini-2.5-flash-image', perImage: 0.039 };
 // Rough token counts for one request, used only for the estimate shown before
 // a job starts. The real cost is worked out afterwards from what the service reports.
 const TAG_TOKENS = { input: 1500, output: 500 };
+const STYLE_TOKENS = (pieces, pictures) => ({ input: 900 + 30 * pieces + 200 * pictures, output: 2500 });
 const ideaTokens = (pieces) => ({ input: 400 + 30 * pieces, output: 1200 });
 
 const dollars = (tokens, model) => {
@@ -29,6 +30,7 @@ const dollars = (tokens, model) => {
 
 export const estimateTags = (count, model) => count * dollars(TAG_TOKENS, model);
 export const estimateIdeas = (pieces, model) => dollars(ideaTokens(pieces), model);
+export const estimateStyle = (pieces, pictures, model) => dollars(STYLE_TOKENS(pieces, pictures), model);
 export const estimateClean = (count) => count * IMAGE_MODEL.perImage;
 export const usageCost = (usage, model) =>
   dollars({ input: usage?.input_tokens || 0, output: usage?.output_tokens || 0 }, model);
@@ -205,12 +207,12 @@ export function wardrobeLines(items) {
   }).join('\n');
 }
 
-export function ideasPrompt(items, { occasion, temp, must = [] }) {
+export function ideasPrompt(items, { occasion, temp, must = [], likes = [] }) {
   return `Here is a wardrobe. Put together the three best outfits from it for this occasion: ${OCCASIONS[occasion]?.label || occasion}, about ${Math.round(temp)}°C outside.
 
 ${wardrobeLines(items)}
 
-Each outfit needs one top and one bottom, given by their numbers. shoes and outer are optional: use 0 when the outfit has none or the wardrobe has nothing suitable. Use each piece only in its own slot, and make the three outfits clearly different from each other.${must.length ? ` Every outfit has to include: ${must.map((m) => m.name).join(' and ')}.` : ''}
+Each outfit needs one top and one bottom, given by their numbers. shoes and outer are optional: use 0 when the outfit has none or the wardrobe has nothing suitable. Use each piece only in its own slot, and make the three outfits clearly different from each other.${must.length ? ` Every outfit has to include: ${must.map((m) => m.name).join(' and ')}.` : ''}${likes.length ? `\nColours I save most on Pinterest: ${likes.join(', ')}. Lean towards them where it works.` : ''}
 reason: one plain sentence on why the outfit works, naming the colours or textures that make it.`;
 }
 
@@ -237,6 +239,38 @@ export async function outfitIdeas(key, model, items, ctx) {
   const { value, spent } = await askClaude(key, model, [{ type: 'text', text: ideasPrompt(items, ctx) }], IDEAS_SCHEMA, 6000);
   return { ideas: pickIdeas(value, items, ctx.must), spent };
 }
+
+const STYLE_SCHEMA = {
+  type: 'object',
+  properties: {
+    insights: { type: 'array', items: { type: 'string' } },
+    outfits: IDEAS_SCHEMA.properties.outfits,
+    missing: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          category: { type: 'string', enum: ['top', 'bottom', 'outer', 'shoes'] },
+          type: { type: 'string', enum: ALL_TYPES },
+          hex: { type: 'string' },
+          with: { type: 'array', items: { type: 'integer' } },
+          reason: { type: 'string' },
+        },
+        required: ['name', 'category', 'type', 'hex', 'with', 'reason'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['insights', 'outfits', 'missing'],
+  additionalProperties: false,
+};
+
+// `pictures` are { type, data } with base64 data. Returns { value, spent }.
+export const askStyle = (key, model, prompt, pictures) => askClaude(key, model, [
+  ...pictures.map((p) => ({ type: 'image', source: { type: 'base64', media_type: p.type, data: p.data } })),
+  { type: 'text', text: prompt },
+], STYLE_SCHEMA, 8000);
 
 // ---------- clean pictures ----------
 
