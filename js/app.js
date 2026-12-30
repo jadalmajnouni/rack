@@ -1177,7 +1177,7 @@ let googleReady = null;
 async function googleButton() {
   googleReady ??= new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = 'https://accounts.google.com/gsi/client';
+    s.src = 'https://accounts.google.com/gsi/client?hl=en';
     s.onload = resolve;
     s.onerror = reject;
     document.head.append(s);
@@ -1187,7 +1187,7 @@ async function googleButton() {
     $('accountText').textContent = 'Google sign-in could not be loaded. Check your connection, or a content blocker.';
     return;
   }
-  if (!$('google').childElementCount) google.accounts.id.renderButton($('google'), { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with' });
+  if (!$('google').childElementCount) google.accounts.id.renderButton($('google'), { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', locale: 'en' });
 }
 
 async function signedIn({ credential }) {
