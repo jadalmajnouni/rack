@@ -22,8 +22,24 @@ Each has a name (colour first, at most five words, no brand), a category and typ
 ${types}`;
 }
 
+function stylePrompt(items) {
+  const types = STYLED.map((c) => `${c}: ${Object.keys(TYPES[c]).join(', ')}`).join('\n');
+  return `I have attached pictures of outfits I like, from my Pinterest boards. Below is what I own. Tell me what style the pictures share and how to get it from my own wardrobe.
+
+${wardrobeLines(items)}
+
+insights: two to four plain sentences on the style: its colours, shapes and mood, and how close my wardrobe is to it.
+outfits: up to three outfits from my pieces that come closest, given by their numbers. Each needs one top and one bottom. shoes and outer are optional, 0 for none.
+missing: up to four pieces that would bring me closest, most useful first. Do not suggest something I already own.
+Each has a name (colour first, at most five words, no brand), a category and type from the list below, hex (its colour, like "#1f2840"), with (the numbers of two to four pieces of mine it goes with) and reason (one plain sentence).
+${types}
+
+If you cannot see any pictures, ask me to attach them and do not answer yet.`;
+}
+
 const EXAMPLE = {
   outfits: '"outfits": [{ "top": 1, "bottom": 2, "shoes": 0, "outer": 0, "reason": "..." }]',
+  style: '"insights": ["..."], "outfits": [{ "top": 1, "bottom": 2, "shoes": 0, "outer": 0, "reason": "..." }], "missing": [{ "name": "...", "category": "outer", "type": "blazer", "hex": "#1f2840", "with": [1, 2], "reason": "..." }]',
   missing: '"insights": ["..."], "missing": [{ "name": "...", "category": "outer", "type": "blazer", "hex": "#1f2840", "with": [1, 2], "reason": "..." }]',
 };
 
@@ -36,9 +52,9 @@ function codeFor(text) {
   return 'r' + h.toString(36);
 }
 
-// kind is 'outfits' (ctx: occasion, temp, must) or 'missing' (ctx: looks, away).
+// kind is 'outfits' (ctx: occasion, temp, must), 'missing' (ctx: looks, away) or 'style'.
 export function chatQuestion(kind, items, ctx) {
-  const body = kind === 'outfits' ? ideasPrompt(items, ctx) : missingPrompt(items, ctx);
+  const body = kind === 'outfits' ? ideasPrompt(items, ctx) : kind === 'style' ? stylePrompt(items) : missingPrompt(items, ctx);
   const code = codeFor(body);
   const text = `${body}
 
@@ -94,6 +110,7 @@ export function readReply(kind, text, items, code, must = []) {
     return ideas;
   }
   const advice = pickMissing(answer, items);
-  if (!advice.insights.length && !advice.missing.length) throw new Error('There was nothing Rack could use in that reply. Ask Claude to try again.');
+  if (kind === 'style') advice.outfits = pickIdeas(answer, items);
+  if (!advice.insights.length && !advice.missing.length && !advice.outfits?.length) throw new Error('There was nothing Rack could use in that reply. Ask Claude to try again.');
   return advice;
 }

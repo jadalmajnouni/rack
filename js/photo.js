@@ -98,6 +98,21 @@ export async function readPhoto(file) {
   };
 }
 
+// The colours of a whole picture, for reading a style. The pure white of a web
+// page around the pictures in a screenshot is left out.
+export async function readColours(file) {
+  const bmp = await decode(file);
+  const s = Math.min(1, WORK / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * s)), h = Math.max(1, Math.round(bmp.height * s));
+  const x = canvasOf(w, h).getContext('2d', { willReadFrequently: true });
+  x.drawImage(bmp, 0, 0, w, h);
+  bmp.close?.();
+  const img = x.getImageData(0, 0, w, h);
+  const mask = new Uint8Array(w * h);
+  for (let p = 0; p < w * h; p++) mask[p] = Math.min(img.data[p * 4], img.data[p * 4 + 1], img.data[p * 4 + 2]) < 250 && img.data[p * 4 + 3] > 127 ? 1 : 0;
+  return dominantColors(img, mask, 6);
+}
+
 // A stored picture as base64 JPEG on white, at most `max` pixels on a side:
 // the form in which a picture is sent to an outside service.
 export async function toJpeg(dataUrl, max = 1024) {

@@ -2,8 +2,11 @@ import { CATEGORIES, TYPES, OCCASIONS, FORMALITY, WARMTH, SCENARIOS, typeLabel, 
 import { colorName, hexToLch } from './color.js';
 import { suggest, scoreOutfit, outfitIds, outfitTitle, GOOD } from './outfits.js';
 import { survey, stats, versatility, findGaps, gainFrom, observations, starterKit, matchPictures } from './insights.js';
-import { openStore, newId } from './store.js';
-import { readPhoto, toJpeg } from './photo.js';
+import { openStore, newId, validRecord } from './store.js';
+import { createSync } from './sync.js';
+import { API_URL, GOOGLE_CLIENT_ID } from './config.js';
+import { compareBoard } from './inspo.js';
+import { readPhoto, readColours, toJpeg } from './photo.js';
 import { CLAUDE_MODELS, DEFAULT_MODEL, IMAGE_MODEL, estimateTags, estimateIdeas, estimateClean, showCost, tagPhoto, outfitIdeas, cleanPicture } from './assist.js';
 import { chatQuestion, readReply } from './chat.js';
 import { SAMPLE_ITEMS, sampleWears, artFor } from './sample.js';
@@ -29,7 +32,14 @@ const state = {
   job: null, // a batch that is running: { label, done, total, stop }
   ideas: null, // outfits Claude suggested: { occasion, temp, list }
   advice: null, // what Claude said about the wardrobe: { insights, missing, code }
+  style: null, // what Claude said about the owner's pictures: { insights, outfits, missing, code }
+  inspo: { id: 'inspo', pictures: [] }, // the colours of pictures the owner likes
 };
+
+// The owner's account, if there is one. See sync.js.
+const noAccount = () => ({ token: '', user: '', copy: '', rev: 0, dirty: {} });
+const account = { id: 'account', ...noAccount() };
+let sync = null;
 let store;
 let cache = null; // survey result for the current items
 
@@ -49,8 +59,16 @@ function analysis() {
 
 // ---------- saving ----------
 
+// The sample wardrobe never goes into an account.
+const isOwn = (r) => !r.sample && !r.id.startsWith('sample-');
+
 async function save(kind, obj) {
+  if (kind !== 'settings' && isOwn(obj)) await sync?.mark(kind, obj.id);
   try { await store.put(kind, obj); } catch { toast('That could not be saved. Storage may be full.'); }
+}
+async function drop(kind, id) {
+  if (kind !== 'settings' && isOwn({ id })) await sync?.mark(kind, id);
+  try { await store.remove(kind, id); } catch { /* already gone */ }
 }
 async function putItem(item) {
   const i = state.items.findIndex((x) => x.id === item.id);
@@ -62,7 +80,7 @@ async function removeItem(id) {
   state.items = state.items.filter((i) => i.id !== id);
   state.must = state.must.filter((m) => m !== id);
   cache = null;
-  try { await store.remove('items', id); } catch { /* already gone */ }
+  await drop('items', id);
 }
 const saveSettings = () => save('settings', state.settings);
 const saveKeys = () => save('settings', state.keys);
@@ -79,9 +97,12 @@ async function loadSample() {
   render();
 }
 
+// While signed in this empties the account too: every record is marked as deleted.
 async function eraseAll() {
+  const gone = ['items', 'outfits', 'wears'].flatMap((k) => state[k].filter(isOwn).map((r) => [k, r.id]));
   for (const s of ['items', 'outfits', 'wears']) { try { await store.clear(s); } catch { /* nothing to clear */ } }
-  state.items = []; state.outfits = []; state.wears = []; state.must = []; state.ideas = null; state.advice = null;
+  state.items = []; state.outfits = []; state.wears = []; state.must = []; state.ideas = null; state.advice = null; state.style = null;
+  for (const [k, id] of gone) await sync?.mark(k, id);
   cache = null;
   render();
 }
@@ -128,7 +149,7 @@ function renderCloset() {
             <button class="btn" data-do="add">Add photos</button>
             <button class="btn quiet" data-do="sample">Try the sample wardrobe</button>
           </div>
-          <p class="small">Your photos stay in this browser. Nothing is uploaded.</p>
+          <p class="small">${account.user ? 'Your photos are kept in this browser and in your account.' : 'Your photos stay in this browser. Nothing is uploaded.'}</p>
         </div>
         <div class="hero-art" aria-hidden="true">
           <div class="rail"></div>
@@ -311,6 +332,60 @@ function pieceRow(item, note) {
   return `<li><button class="piece-row" data-edit="${esc(item.id)}">${tile(item)}<span><b>${esc(item.name)}</b><span class="muted">${esc(note)}</span></span></button></li>`;
 }
 
+// Pictures the owner likes, compared with what they own.
+function boardCard(result) {
+  const { pictures } = state.inspo;
+  const add = `<button class="btn small${pictures.length ? ' quiet' : ''}" data-do="inspoFiles">${pictures.length ? 'Add more pictures' : 'Add pictures'}</button>`;
+  if (!pictures.length) {
+    return `<section class="card wide"><h2>Styles you like</h2>
+      <p class="muted">Add screenshots of a Pinterest board, or pictures saved from it. Rack compares their colours with your wardrobe.</p>
+      <div class="row">${add}</div>
+      <p class="small">The pictures stay on this device. Rack keeps only their colours.</p></section>`;
+  }
+  const b = compareBoard(pictures, state.items, result);
+  return `<section class="card wide"><h2>Styles you like</h2>
+    <div class="palette">${b.colours.map((c) => `<i style="flex:${c.share};background:${esc(c.hex)}" title="${esc(c.name)}"></i>`).join('')}</div>
+    <ul class="legend">${b.colours.map((c) => `<li>${swatch(c.hex)}${esc(c.name)} <span class="muted">${c.pieces.length ? plural(c.pieces.length, 'piece') : 'none yet'}</span></li>`).join('')}</ul>
+    <p>From ${plural(pictures.length, 'picture')}: ${Math.round(b.neutral * 100)}% neutral, and you own something in colours that make up ${Math.round(b.covered * 100)}% of the palette.</p>
+    ${b.owned.length ? `<h3>Yours that fit</h3><ul class="pieces">${b.owned.slice(0, 8).map((i) => `<li><button class="chip" data-edit="${esc(i.id)}">${swatch(i.hex)}${esc(i.name)}</button></li>`).join('')}</ul>` : ''}
+    ${b.missing.length ? `<h3>Colours you do not have</h3><ul class="why">${b.missing.map((m) => `<li>${esc(m.piece.name)}: ${m.gain ? `would add ${plural(m.gain, 'look')}` : 'adds no looks yet, by Rack\'s count'}. <a class="link" href="${esc(shop(m.piece.name))}" target="_blank" rel="noopener">Search for one</a></li>`).join('')}</ul>` : ''}
+    <div class="row">${add}${canAsk() ? '<button class="btn small quiet" data-chat="style">Ask Claude about this style for free</button>' : ''}<button class="link" data-do="inspoClear">Clear</button></div>
+    <p class="small">Rack reads every colour in a picture, walls and skin included, so close pictures of clothes work best. Claude looks at the clothes themselves.</p></section>`;
+}
+
+function styleBlock(result) {
+  if (!state.style) return '';
+  const { insights, outfits, missing, code } = state.style;
+  const { occasion, temp } = state.settings;
+  const looks = outfits.map((i) => ({ i, o: outfitFromIds(i.ids) })).filter((x) => x.o);
+  return `<div class="picks"><div class="row"><h2 tabindex="-1">Claude on your style</h2><button class="link" data-do="clearStyle">Hide</button></div>
+    ${staleNote('style', code)}
+    ${insights.length ? `<ul class="notes">${insights.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    ${looks.length ? `<div class="outfits">${looks.map(({ i, o }) => { const s = scoreOutfit(o, { occasion, temp }); return outfitCard({ ...o, ...s, notes: [i.reason, ...s.notes].filter(Boolean) }); }).join('')}</div>` : ''}
+    ${missingCards(missing, result)}</div>`;
+}
+
+async function addInspo(fileList) {
+  const files = [...fileList].filter((f) => /^image\//.test(f.type));
+  let added = 0;
+  for (const f of files) {
+    try {
+      const colours = await readColours(f);
+      if (colours.length) { state.inspo.pictures.push(colours); added++; }
+    } catch { /* counted below */ }
+  }
+  if (!added) return toast('None of those files could be read as pictures.');
+  state.inspo.pictures = state.inspo.pictures.slice(-60);
+  await save('settings', state.inspo);
+  renderInsights();
+  toast(`${plural(added, 'picture')} read.`);
+}
+async function clearInspo() {
+  state.inspo.pictures = [];
+  state.style = null;
+  await save('settings', state.inspo);
+}
+
 function renderInsights() {
   const el = $('view-insights');
   if (state.items.length < 3) {
@@ -340,7 +415,9 @@ function renderInsights() {
       <div><b>${Math.round(st.neutralShare * 100)}%</b><span>neutral colours</span></div>
       ${value ? `<div><b>${money(value)}</b><span>total paid</span></div>` : ''}
     </div>
+    ${styleBlock(result)}
     <div class="cards">
+      ${boardCard(result)}
       <section class="card wide">
         <h2>Your colours</h2>
         <div class="palette">${st.palette.map((p) => `<i style="flex:${p.count};background:${esc(mid(p.hexes))}" title="${esc(p.name)}: ${p.count}"></i>`).join('')}</div>
@@ -376,25 +453,33 @@ function renderInsights() {
 
 // ---------- gaps ----------
 
-// Claude's view of the wardrobe. The gain is Rack's own count, not Claude's.
-function adviceBlock(result, shop) {
-  if (!state.advice) return '';
-  const { insights, missing } = state.advice;
+const shop = (name) => `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(name.toLowerCase())}`;
+const canAsk = () => ['top', 'bottom'].every((c) => wearables().some((i) => i.category === c));
+const staleNote = (kind, code) => (code === question(kind).code ? '' : '<p class="muted">Your wardrobe has changed since Claude said this. Ask again for a fresh view.</p>');
+
+// Pieces Claude suggested. The gain is Rack's own count, not Claude's.
+function missingCards(missing, result) {
   const wearable = state.items.filter((i) => !i.away);
+  return !missing.length ? '' : `<div class="gaps">${missing.map(({ piece, pairs, reason }) => {
+    const { gain } = gainFrom(piece, wearable, result);
+    const goes = pairs.map(byId).filter(Boolean).map((i) => i.name);
+    return `<article class="gap">${tile(piece)}<div>
+        <h3>${esc(piece.name)}</h3>
+        <p class="${gain ? 'gain' : 'small'}">${gain ? `+${plural(gain, 'look')}` : 'No new looks by Rack\'s count'}</p>
+        <p class="muted">${esc(reason)}</p>
+        ${goes.length ? `<p class="small">Goes with ${esc(goes.join(', '))}</p>` : ''}
+        <a class="link" href="${esc(shop(piece.name))}" target="_blank" rel="noopener">Search for one</a>
+      </div></article>`;
+  }).join('')}</div>`;
+}
+
+function adviceBlock(result) {
+  if (!state.advice) return '';
+  const { insights, missing, code } = state.advice;
   return `<div class="picks"><div class="row"><h2 tabindex="-1">Claude's view</h2><button class="link" data-do="clearAdvice">Hide</button></div>
-    ${state.advice.code === question('missing').code ? '' : '<p class="muted">Your wardrobe has changed since Claude said this. Ask again for a fresh view.</p>'}
+    ${staleNote('missing', code)}
     ${insights.length ? `<ul class="notes">${insights.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
-    ${missing.length ? `<div class="gaps">${missing.map(({ piece, pairs, reason }) => {
-      const { gain } = gainFrom(piece, wearable, result);
-      const goes = pairs.map(byId).filter(Boolean).map((i) => i.name);
-      return `<article class="gap">${tile(piece)}<div>
-          <h3>${esc(piece.name)}</h3>
-          <p class="${gain ? 'gain' : 'small'}">${gain ? `+${plural(gain, 'look')}` : 'No new looks by Rack\'s count'}</p>
-          <p class="muted">${esc(reason)}</p>
-          ${goes.length ? `<p class="small">Goes with ${esc(goes.join(', '))}</p>` : ''}
-          <a class="link" href="${esc(shop(piece.name))}" target="_blank" rel="noopener">Search for one</a>
-        </div></article>`;
-    }).join('')}</div>` : ''}
+    ${missingCards(missing, result)}
     <h2>Rack's count</h2></div>`;
 }
 
@@ -410,12 +495,11 @@ function renderGaps() {
   a.gaps ??= findGaps(state.items, a.result);
   a.kits ??= SCENARIOS.filter((s) => a.result.looks[s.id].size === 0).map((s) => starterKit(state.items, s)).filter((k) => k.kit.length);
   const notes = observations(state.items, a.result);
-  const shop = (name) => `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(name.toLowerCase())}`;
 
   el.innerHTML = `
     <div class="head"><div><h1>What is missing</h1><p class="muted">Each idea was tested by adding it to your wardrobe and counting the good looks that appear. You have ${a.result.total} now.</p></div>
-      ${['top', 'bottom'].every((c) => wearables().some((i) => i.category === c)) ? '<button class="btn small quiet" data-chat="missing">Ask Claude for free</button>' : ''}</div>
-    ${adviceBlock(a.result, shop)}
+      ${canAsk() ? '<button class="btn small quiet" data-chat="missing">Ask Claude for free</button>' : ''}</div>
+    ${adviceBlock(a.result)}
     ${notes.length ? `<ul class="notes">${notes.map((n) => `<li class="${n.kind}">${esc(n.text)}</li>`).join('')}</ul>` : ''}
     ${a.gaps.length ? `<h2 class="section">Would add the most</h2>
     <div class="gaps">${a.gaps.map((g, n) => `
@@ -636,7 +720,8 @@ function question(kind) {
 
 function openChat(kind) {
   chat = question(kind);
-  $('chatTitle').textContent = kind === 'outfits' ? 'Outfit ideas from Claude' : 'What Claude thinks is missing';
+  $('chatTitle').textContent = { outfits: 'Outfit ideas from Claude', missing: 'What Claude thinks is missing', style: 'Your style, read by Claude' }[kind];
+  $('chatPics').hidden = kind !== 'style';
   $('chatText').value = chat.text;
   $('chatReply').value = '';
   $('chatMsg').textContent = '';
@@ -647,14 +732,14 @@ function useReply() {
   try {
     const got = readReply(chat.kind, $('chatReply').value, chat.items, chat.code, chat.ctx.must);
     if (chat.kind === 'outfits') state.ideas = { occasion: chat.ctx.occasion, temp: chat.ctx.temp, list: got };
-    else state.advice = { ...got, code: chat.code };
+    else state[chat.kind === 'style' ? 'style' : 'advice'] = { ...got, code: chat.code };
   } catch (e) {
     $('chatMsg').textContent = e.message;
     return;
   }
   $('chat').close();
   render();
-  document.querySelector(`#view-${chat.kind === 'outfits' ? 'outfits' : 'gaps'} .picks h2`)?.focus();
+  document.querySelector(`#view-${{ outfits: 'outfits', missing: 'gaps', style: 'insights' }[chat.kind]} .picks h2`)?.focus();
 }
 
 async function askIdeas() {
@@ -805,16 +890,14 @@ async function importData(file) {
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'rack' || !Array.isArray(data.items)) throw new Error('not a backup');
-    const okItem = (i) => i && typeof i.id === 'string' && CATEGORIES[i.category] && /^#[0-9a-f]{6}$/i.test(i.hex) &&
-      (!i.img || /^data:image\/(png|jpeg|webp);base64,/.test(i.img)) &&
-      (!i.original || /^data:image\/(png|jpeg|webp);base64,/.test(i.original.img || ''));
-    const items = data.items.filter(okItem);
+    const items = data.items.filter((i) => validRecord('items', i));
+    await sync?.run();
     await eraseAll();
     for (const i of items) await putItem(i);
     const ids = new Set(items.map((i) => i.id));
-    const clean = (list) => (Array.isArray(list) ? list : []).filter((x) => x && typeof x.id === 'string' && Array.isArray(x.items)).map((x) => ({ ...x, items: x.items.filter((id) => ids.has(id)) }));
-    state.outfits = clean(data.outfits);
-    state.wears = clean(data.wears).filter((w) => /^\d{4}-\d\d-\d\d$/.test(w.date));
+    const clean = (kind) => (Array.isArray(data[kind]) ? data[kind] : []).filter((x) => validRecord(kind, x)).map((x) => ({ ...x, items: x.items.filter((id) => ids.has(id)) }));
+    state.outfits = clean('outfits');
+    state.wears = clean('wears');
     for (const o of state.outfits) await save('outfits', o);
     for (const w of state.wears) await save('wears', w);
     render();
@@ -861,6 +944,9 @@ document.addEventListener('click', async (e) => {
   else if (d.do === 'stopJob') { if (state.job) { state.job.stop = true; renderCloset(); } }
   else if (d.do === 'ideas') askIdeas();
   else if (d.chat) openChat(d.chat);
+  else if (d.do === 'inspoFiles') $('inspoFiles').click();
+  else if (d.do === 'inspoClear') { await clearInspo(); renderInsights(); }
+  else if (d.do === 'clearStyle') { state.style = null; renderInsights(); }
   else if (d.do === 'clearAdvice') { state.advice = null; renderGaps(); }
   else if (d.do === 'clearIdeas') { state.ideas = null; renderOutfits(); }
   else if (d.do === 'unit') { state.settings.unit = state.settings.unit === 'F' ? 'C' : 'F'; saveSettings(); renderOutfits(); }
@@ -874,24 +960,26 @@ document.addEventListener('click', async (e) => {
     state.must = state.must.includes(it.id) ? state.must.filter((m) => m !== it.id) : [...state.must.filter((m) => byId(m)?.category !== it.category), it.id];
     state.tab = 'suggested';
     renderOutfits();
+    renderInsights();
   } else if (d.save) {
     const ids = d.save.split(',');
     const have = state.outfits.find((s) => s.items.join(',') === d.save);
     if (have) {
       state.outfits = state.outfits.filter((s) => s !== have);
-      try { await store.remove('outfits', have.id); } catch { /* already gone */ }
+      await drop('outfits', have.id);
     } else {
       const o = { id: newId(), items: ids, saved: Date.now() };
       state.outfits.push(o);
       await save('outfits', o);
     }
     renderOutfits();
+    renderInsights();
   } else if (d.wear) {
     const ids = d.wear.split(',');
     const have = state.wears.find((w) => w.date === today() && w.items.join(',') === d.wear);
     if (have) {
       state.wears = state.wears.filter((w) => w !== have);
-      try { await store.remove('wears', have.id); } catch { /* already gone */ }
+      await drop('wears', have.id);
     } else {
       const w = { id: newId(), date: today(), items: ids };
       state.wears.push(w);
@@ -940,6 +1028,7 @@ $('f-hex').addEventListener('input', previewEditor);
 $('picReplace').onclick = () => $('picFile').click();
 $('picFile').addEventListener('change', (e) => { if (e.target.files[0]) replacePicture(e.target.files[0]); e.target.value = ''; });
 $('picRevert').onclick = revertPicture;
+$('inspoFiles').addEventListener('change', async (e) => { const files = [...e.target.files]; e.target.value = ''; await addInspo(files); });
 $('cleanFiles').addEventListener('change', (e) => { addCleanPictures(e.target.files); e.target.value = ''; });
 $('matcherApply').onclick = applyMatches;
 $('matcherCancel').onclick = () => $('matcher').close();
@@ -1006,13 +1095,162 @@ $('editorDelete').onclick = async () => {
   toast(`${it.name} deleted.`, 'Undo', async () => { await putItem(it); render(); });
 };
 
-$('dataOpen').onclick = () => {
-  $('dataWhere').textContent = store.persistent
+// ---------- account ----------
+
+const eraseLabel = () => (account.user ? 'Erase everything, here and in my account' : 'Erase everything');
+let syncState = { busy: false, error: '' };
+let pulled = false; // something from the account changed what is on screen
+
+function startSync() {
+  if (!API_URL || !GOOGLE_CLIENT_ID || !store.persistent) return;
+  sync = createSync({
+    url: API_URL,
+    account,
+    persist: async () => { if (!elsewhere) await save('settings', account); },
+    read: (kind, id) => state[kind].find((r) => r.id === id && isOwn(r)),
+    apply: async (kind, id, data) => {
+      if (data && !validRecord(kind, data)) return;
+      state[kind] = state[kind].filter((r) => r.id !== id);
+      if (data) state[kind].push(data);
+      if (kind === 'items') state.items.sort((a, b) => (a.added || 0) - (b.added || 0));
+      cache = null;
+      pulled = true;
+      try { await (data ? store.put(kind, data) : store.remove(kind, id)); } catch { /* the account still has it */ }
+    },
+    changed: (s) => {
+      syncState = s;
+      if (!s.busy && pulled) { pulled = false; render(); }
+      renderAccount();
+    },
+  });
+  let last = Date.now();
+  const again = () => { if (document.visibilityState === 'visible' && Date.now() - last > 30000) { last = Date.now(); sync.run(); } };
+  document.addEventListener('visibilitychange', again);
+  addEventListener('online', () => sync.run());
+  sync.run();
+}
+
+// With accounts on, only one tab may be in charge of the wardrobe: two would
+// overwrite each other's list of unsent changes.
+let elsewhere = false;
+function takeCharge(steal = false) {
+  if (!API_URL || !GOOGLE_CLIENT_ID || !navigator.locks) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let held = false;
+    navigator.locks.request('rack', steal ? { steal } : { signal: AbortSignal.timeout(1500) }, () => {
+      held = true;
+      resolve(true);
+      return new Promise(() => {}); // held until the tab closes
+    }).catch(() => {
+      if (!held) return resolve(false);
+      moved(); // another tab took over
+    });
+  });
+}
+function moved() {
+  elsewhere = true;
+  account.token = ''; // in this tab's memory only: stops its syncing
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
+  $('elsewhere').showModal();
+}
+$('elsewhere').addEventListener('cancel', (e) => e.preventDefault());
+$('elsewhere').addEventListener('close', () => { if (elsewhere) $('elsewhere').showModal(); });
+$('useHere').onclick = async () => { await takeCharge(true); location.reload(); };
+
+function renderAccount() {
+  $('account').hidden = !sync;
+  if (!sync) return;
+  $('dataOpen').textContent = account.token ? 'Account' : 'Sign in';
+  const waiting = Object.keys(account.dirty).length;
+  $('accountText').textContent = account.token
+    ? syncState.busy ? 'Syncing.' : syncState.error || (waiting ? `${plural(waiting, 'change')} to send.` : 'Signed in. Your wardrobe is saved in your account.')
+    : account.user ? 'Your sign-in has expired. Sign in again to keep syncing. Your wardrobe is still on this device.'
+      : 'Sign in to keep your wardrobe, photos included, in an account and use it on other devices. Rack works without one.';
+  $('signOut').hidden = !account.user;
+  $('deleteAccount').hidden = !account.token;
+  $('google').hidden = !!account.token;
+  if (!account.token && $('data').open) googleButton();
+}
+
+// Google's script is loaded only when someone opens this dialog signed out.
+let googleReady = null;
+async function googleButton() {
+  googleReady ??= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.append(s);
+  }).then(() => google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: signedIn }));
+  try { await googleReady; } catch {
+    googleReady = null;
+    $('accountText').textContent = 'Google sign-in could not be loaded. Check your connection, or a content blocker.';
+    return;
+  }
+  if (!$('google').childElementCount) google.accounts.id.renderButton($('google'), { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with' });
+}
+
+async function signedIn({ credential }) {
+  try {
+    if (isSample()) await eraseAll();
+    const existing = ['items', 'outfits', 'wears'].flatMap((k) => state[k].filter(isOwn).map((r) => `${k}/${r.id}`));
+    await sync.signIn(credential, existing);
+    dataText();
+    renderAccount();
+  } catch (e) { $('accountText').textContent = e.message; }
+}
+
+// Asks for a second press on the same button before doing something final.
+function twice(button, label) {
+  if (button.textContent === label) return true;
+  button.textContent = label;
+  return false;
+}
+
+$('signOut').onclick = async () => {
+  // Only a sync that just worked proves that the account has everything.
+  const safe = await sync.run();
+  if (!safe && !twice($('signOut'), 'Not synced. Sign out and lose what is only here')) return;
+  await sync.signOut();
+  Object.assign(account, noAccount());
+  await save('settings', account);
+  await eraseAll();
+  await clearInspo();
+  $('signOut').textContent = 'Sign out';
+  $('data').close();
+  render();
+  renderAccount();
+  toast(safe ? 'Signed out. Your wardrobe is in your account and no longer on this device.' : 'Signed out. The wardrobe was removed from this device.');
+};
+$('deleteAccount').onclick = async () => {
+  if (!twice($('deleteAccount'), 'Press again to delete the account')) return;
+  try { await sync.deleteAccount(); } catch (e) { $('accountText').textContent = e.message; return; }
+  Object.assign(account, noAccount());
+  await save('settings', account);
+  $('deleteAccount').textContent = 'Delete account';
+  $('data').close();
+  renderAccount();
+  toast('Account deleted. The copy on this device is still here.');
+};
+
+// What the dialog says and offers depends on whether there is an account.
+function dataText() {
+  $('dataWhere').textContent = account.user
+    ? 'Your wardrobe is stored in this browser and in your account. API keys and style pictures stay in this browser only.'
+    : store.persistent
     ? 'Everything is stored in this browser on this device. Nothing is uploaded. A backup file lets you move it to another device.'
     : 'This window does not allow saving, so your wardrobe lasts only until you close it. Open the app in its own tab to keep it.';
+  $('eraseBtn').textContent = eraseLabel();
+  $('sampleBtn').hidden = !!account.user;
+}
+
+$('dataOpen').onclick = () => {
   $('dataMsg').textContent = '';
-  $('eraseBtn').textContent = 'Erase everything';
+  $('signOut').textContent = 'Sign out';
+  $('deleteAccount').textContent = 'Delete account';
+  dataText();
   $('data').showModal();
+  renderAccount();
 };
 $('dataClose').onclick = () => $('data').close();
 $('exportBtn').onclick = exportData;
@@ -1021,12 +1259,16 @@ $('importFile').addEventListener('change', (e) => { if (e.target.files[0]) impor
 $('sampleBtn').onclick = async () => { await eraseAll(); await loadSample(); $('data').close(); };
 $('eraseBtn').onclick = async () => {
   if ($('eraseBtn').textContent !== 'Press again to erase') { $('eraseBtn').textContent = 'Press again to erase'; return; }
+  // Fetch first, so that pieces added on another device are erased as well.
+  if (account.user && !(await sync.run())) { $('dataMsg').textContent = 'Your account could not be reached, so nothing was erased. Try again when you are connected and signed in.'; return; }
   await eraseAll();
+  await clearInspo();
   state.keys = { id: 'keys', claude: '', gemini: '', model: DEFAULT_MODEL, spent: 0 };
   try { await store.remove('settings', 'keys'); } catch { /* nothing saved */ }
   render();
   $('data').close();
-  toast('Everything erased.');
+  if (account.user && !(await sync.run())) toast('Erased here. Your account will be emptied when you are back online.');
+  else toast('Everything erased.');
 };
 $('startOwn').onclick = async () => { await eraseAll(); location.hash = 'closet'; };
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
@@ -1035,6 +1277,7 @@ addEventListener('hashchange', route);
 // ---------- start ----------
 
 async function start() {
+  if (!(await takeCharge())) return moved();
   store = await openStore();
   try {
     const [items, outfits, wears, settings] = await Promise.all(['items', 'outfits', 'wears', 'settings'].map((s) => store.all(s)));
@@ -1043,8 +1286,12 @@ async function start() {
     state.wears = wears;
     Object.assign(state.settings, settings.find((s) => s.id === 'main'));
     Object.assign(state.keys, settings.find((s) => s.id === 'keys'));
+    Object.assign(state.inspo, settings.find((s) => s.id === 'inspo'));
+    Object.assign(account, settings.find((s) => s.id === 'account'));
   } catch { /* start empty */ }
   route();
   render();
+  startSync();
+  renderAccount();
 }
 start();

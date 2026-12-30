@@ -5,7 +5,7 @@
 <title>Rack: your wardrobe, in the browser</title>
 <meta name="claude:search" content="Rack is a virtual wardrobe app. Add photos of your clothes, and it cuts each piece out, reads its colour, builds outfits for the occasion and temperature, and shows which missing pieces would add the most new outfits. Opens with a drawn sample wardrobe. Also called a digital closet or outfit planner.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="A virtual wardrobe that runs in your browser. Photograph your clothes, get outfits, see what is missing. Photos never leave your device.">
+<meta name="description" content="A virtual wardrobe that runs in your browser. Photograph your clothes, get outfits, see what is missing. Photos stay on your device unless you choose to sign in.">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -39,6 +39,7 @@
 <input type="file" id="files" accept="image/*" multiple hidden>
 <input type="file" id="picFile" accept="image/*" hidden>
 <input type="file" id="cleanFiles" accept="image/*" multiple hidden>
+<input type="file" id="inspoFiles" accept="image/*" multiple hidden>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 
 <dialog id="editor" aria-labelledby="editorTitle">
@@ -81,6 +82,13 @@
 <dialog id="data" aria-labelledby="dataTitle">
   <div class="sheet">
     <h2 id="dataTitle">Your data</h2>
+    <section id="account" class="stack" hidden>
+      <p id="accountText" role="status"></p>
+      <div id="google"></div>
+      <button class="btn quiet" id="signOut" hidden>Sign out</button>
+      <button class="btn quiet danger" id="deleteAccount" hidden>Delete account</button>
+      <p class="small">Signing out removes the wardrobe from this device. <a class="link" href="privacy.html">What is stored</a></p>
+    </section>
     <p id="dataWhere"></p>
     <div class="stack">
       <button class="btn quiet" id="exportBtn">Save a backup file</button>
@@ -124,6 +132,7 @@
       <button class="btn" id="chatCopy">1. Copy the question</button>
       <a class="btn quiet" href="https://claude.ai/new" target="_blank" rel="noopener">2. Open Claude</a>
     </div>
+    <p id="chatPics" hidden><b>Attach your pictures too.</b> Add the same Pinterest screenshots to the Claude chat, next to the question.</p>
     <details class="tip">
       <summary>See what the question says</summary>
       <textarea id="chatText" rows="8" readonly aria-label="The question for Claude"></textarea>
@@ -137,6 +146,14 @@
       <button class="btn quiet" id="chatCancel">Cancel</button>
     </div>
     <p class="small">The question lists your pieces in words. No photos are included, and nothing is sent until you paste it into Claude yourself. Rack shows the answer until you reload the page, so save any outfit you like.</p>
+  </div>
+</dialog>
+
+<dialog id="elsewhere" aria-labelledby="elsewhereTitle">
+  <div class="sheet">
+    <h2 id="elsewhereTitle">Rack is open in another tab</h2>
+    <p>To keep your wardrobe in step with your account, Rack works in one tab at a time.</p>
+    <div class="row"><button class="btn" id="useHere">Use Rack here</button></div>
   </div>
 </dialog>
 

@@ -6,12 +6,13 @@ A virtual wardrobe that runs in the browser. Photograph your clothes once, and R
 
 ![The outfits screen](docs/outfits.png)
 
-No account, no server, no install. Photos are stored in your browser and never leave your device.
+No install and no account needed. Photos are stored in your browser and stay there unless you choose to sign in.
 
 ## What it does
 
 - **Closet.** Add photos, one piece per photo. Each piece is cut out of its background, its colours are read, and it gets a first guess at what it is. You confirm or correct it with one tap.
 - **Outfits.** Pick the occasion and the temperature and get ranked outfits, each with the reasons behind its score. Tap a piece to build around it. Save the ones you like and log what you wore.
+- **Styles you like.** Add screenshots of a Pinterest board and Rack compares their colours with your wardrobe: what you own that fits, and which colours you lack. Claude can read the pictures too, for free (see below).
 - **Insights.** Your colour palette, how many good outfits you have for each kind of day, which pieces do the most work, which are hard to pair, and cost per wear.
 - **Gaps.** A ranked list of common pieces you do not own, each with the number of new outfits it would add. If you have nothing at all for some situation (business, say), it finds the shortest shopping list that gets you there.
 
@@ -41,14 +42,14 @@ Try it with the built-in sample wardrobe first: open the page and press **Try th
 git clone https://github.com/jadalmajnouni/rack.git
 cd rack
 npm start        # serves the folder at http://localhost:8000
-npm test         # 55 tests, Node 20 or newer, no dependencies
+npm test         # 70 tests, Node 22.13 or newer, no dependencies
 ```
 
 Any static file server works. The page uses ES modules, so it has to be served over http and not opened as a file.
 
 ## How it works
 
-Everything is plain JavaScript with no dependencies and no build step.
+The app is plain JavaScript with no dependencies and no build step. Only the optional account service in `worker/` has build tools.
 
 | File | Job |
 |---|---|
@@ -57,6 +58,9 @@ Everything is plain JavaScript with no dependencies and no build step.
 | `js/outfits.js` | Scores an outfit and generates the best ones |
 | `js/insights.js` | Counts what the wardrobe can do and finds the gaps |
 | `js/chat.js` | Writes the question for a Claude chat and checks the pasted reply |
+| `js/inspo.js` | Compares the colours of pictures you like with the wardrobe |
+| `js/sync.js` | Keeps the browser and an account the same |
+| `worker/` | The account service: a Cloudflare Worker and a D1 database |
 | `js/assist.js` | The optional extras that use your own key |
 | `js/store.js` | IndexedDB storage with an in-memory fallback |
 | `js/app.js`, `js/photo.js` | The interface and the canvas work |
@@ -84,6 +88,12 @@ An outfit is a top, a bottom, and optionally shoes and one outer layer. Its scor
 
 Every rule returns a sentence along with its number, which is what the app shows under each outfit.
 
+### Accounts
+
+Accounts are optional and stay hidden until `js/config.js` is filled in. The browser copy is always the one the app reads and writes. Each change is marked, sent to the Worker a moment later, and given a change number; other devices ask for everything after the last number they saw. If the same piece was changed on two devices, the one that syncs last wins. With accounts on, Rack works in one tab at a time. Rack keeps Google's ID number for a person and no name or email, and stores only a hash of each session token. An account holds up to 20 MB.
+
+To run your own: create a Google web client ID with your site as an authorised JavaScript origin, set your site's address in `worker/cloudflare.config.ts`, then in `worker/` run `npm install`, `npx cf auth login`, `npx cf deploy` and `npx cf d1 migrations apply <database id>`. Put the Worker's address and the client ID in `js/config.js`. Everything is in D1 because Cloudflare's file storage (R2) needs a billing sign-up even for its free allowance.
+
 ### Finding gaps
 
 The unit is a "look": a top and bottom pair that scores 78 or more in one of six test situations (casual, hot, cold, smart casual, smart casual in the cold, business), with whichever shoes and layer suit it best. Counting pairs keeps the numbers honest, since one good pair should not count twelve times for twelve shoe and jacket variations.
@@ -95,7 +105,7 @@ To rank what is missing, the app takes a list of about thirty common pieces, dro
 - **No model for background removal.** A segmentation model would handle messy photos better, but it is a download of several megabytes on a phone. The flood fill is about 100 lines, runs in milliseconds and is good enough when the photo is taken the way the app asks.
 - **OKLab, not RGB or HSL.** Distances in RGB do not match what the eye sees, and HSL hue is unstable for dark and pale colours. Clothes are mostly dark and pale colours.
 - **Rules, not a trained ranker.** There is no dataset of "good outfits" I would trust, and rules can explain themselves. The cost is that the rules encode fairly conservative taste.
-- **Everything stays on the device.** A wardrobe is personal. IndexedDB holds the photos, and a backup file moves them between devices.
+- **The device comes first.** A wardrobe is personal. IndexedDB holds the photos, and a backup file moves them between devices. An account is a choice, not a requirement.
 - **Outside services are opt-in and never required.** The rule-based version is the product; the extras only save typing or improve a picture. Whatever a service returns is checked against the catalogue before it touches a piece, so a strange answer cannot corrupt the wardrobe.
 
 ## Limitations
@@ -108,7 +118,7 @@ To rank what is missing, the app takes a list of about thirty common pieces, dro
 
 ## Next
 
-- Import an inspiration board (Pinterest screenshots), read its palette and rebuild the looks from your own closet.
+- Connect to Pinterest directly, once Pinterest approves the app.
 - A "should I buy this?" check: photograph something in a shop and see what it adds before paying.
 - Shopping links for gaps from stores you choose.
 

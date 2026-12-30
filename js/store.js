@@ -1,6 +1,8 @@
-// Storage. Everything stays in this browser (IndexedDB): photos never leave
-// the device. If IndexedDB is not available (private windows, some embedded
+// Storage. Everything stays in this browser (IndexedDB): photos leave
+// the device only if the owner signs in or uses an extra. If IndexedDB is not available (private windows, some embedded
 // frames) the app still runs from memory for the session.
+
+import { CATEGORIES } from './catalog.js';
 
 const DB = 'rack';
 const STORES = ['items', 'outfits', 'wears', 'settings'];
@@ -49,6 +51,16 @@ export async function openStore() {
     remove: (s, id) => run(s, 'readwrite', (o) => o.delete(id)),
     clear: (s) => run(s, 'readwrite', (o) => o.clear()),
   };
+}
+
+// Records can come from a backup file or from the owner's account, so they are
+// checked before the app shows them.
+const okPic = (p) => /^data:image\/(png|jpeg|webp);base64,[\w+/=]+$/.test(p);
+const okId = (id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id);
+export function validRecord(kind, r) {
+  if (!r || !okId(r.id)) return false;
+  if (kind === 'items') return Object.hasOwn(CATEGORIES, r.category) && /^#[0-9a-f]{6}$/i.test(r.hex) && (!r.img || okPic(r.img)) && (!r.original || okPic(r.original.img));
+  return Array.isArray(r.items) && r.items.every(okId) && (kind !== 'wears' || /^\d{4}-\d\d-\d\d$/.test(r.date));
 }
 
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
